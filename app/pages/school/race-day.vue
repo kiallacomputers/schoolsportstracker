@@ -272,18 +272,23 @@ async function loadSchedule(){
   if(rr.error||ee.error)throw rr.error||ee.error
   const raceIds=events.value.filter(e=>usesSprintHeats(e.event_definitions?.name)).map(e=>e.id)
   heatReadiness.value={}
+  const finalistIdsByEvent=new Map<string,Set<string>>()
   if(raceIds.length){
    const [alloc,heat,finals]=await Promise.all([
     db.from('race_heat_allocations').select('competition_event_id,entry_id').in('competition_event_id',raceIds),
     db.from('race_heat_results').select('competition_event_id,entry_id').in('competition_event_id',raceIds),
-    db.from('race_finalists').select('competition_event_id').in('competition_event_id',raceIds)
+    db.from('race_finalists').select('competition_event_id,entry_id').in('competition_event_id',raceIds)
    ])
    if(alloc.error||heat.error||finals.error)throw alloc.error||heat.error||finals.error
-   const created=new Set((finals.data||[]).map(f=>f.competition_event_id))
+   for(const finalist of finals.data||[]){
+    const ids=finalistIdsByEvent.get(finalist.competition_event_id)||new Set<string>()
+    ids.add(finalist.entry_id)
+    finalistIdsByEvent.set(finalist.competition_event_id,ids)
+   }
    for(const id of raceIds){
     const assigned=(alloc.data||[]).filter(a=>a.competition_event_id===id)
     const completed=new Set((heat.data||[]).filter(h=>h.competition_event_id===id).map(h=>h.entry_id))
-    heatReadiness.value[id]=created.has(id)?'created':assigned.length>0&&assigned.every(a=>completed.has(a.entry_id))?'ready':'pending'
+    heatReadiness.value[id]=finalistIdsByEvent.has(id)?'created':assigned.length>0&&assigned.every(a=>completed.has(a.entry_id))?'ready':'pending'
    }
   }
   const roundsAll=rr.data||[]
@@ -293,7 +298,15 @@ async function loadSchedule(){
   scheduleRows.value=roundsAll.map(r=>{
    const ev=events.value.find(e=>e.id===r.competition_event_id)
    const entryIds=new Set((ee.data||[]).filter(e=>e.competition_event_id===r.competition_event_id).map(e=>e.id))
-   const status=(round:any)=>{const saved=resultAll.filter(x=>x.round_id===round.id&&entryIds.has(x.entry_id));return entryIds.size&&saved.length===entryIds.size&&saved.every(x=>!!x.published_at)?'Published':saved.length?'Results entered':'Ready'}
+   const status=(round:any)=>{
+    const finalistIds=String(round.name).toLowerCase()==='final'
+     ?finalistIdsByEvent.get(round.competition_event_id)
+     :undefined
+    const expectedIds=finalistIds||entryIds
+    const saved=resultAll.filter(x=>x.round_id===round.id&&expectedIds.has(x.entry_id))
+    if(expectedIds.size&&saved.length===expectedIds.size&&saved.every(x=>x.published_at))return 'Published'
+    return saved.length?'Results entered':'Ready'
+   }
    const locked=roundsAll.some(prev=>prev.competition_event_id===r.competition_event_id&&(prev.round_order??0)<(r.round_order??0)&&status(prev)!=='Published')
    return {...r,registered_count:entryIds.size,event_id:r.competition_event_id,event_name:ev?.event_definitions?.name||'Event',age_group:ev?.age_group||'',division:ev?.division||'',scheduled_on:ev?.scheduled_on,starts_at:ev?.starts_at,schedule_order:ev?.schedule_order,locked,status:status(r)==='Published'?'Published':locked?'Awaiting previous round':status(r)}
   })
