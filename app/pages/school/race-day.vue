@@ -268,42 +268,57 @@ async function openScheduledRound(row:any){
  eventId.value=row.event_id;await loadRounds();roundId.value=row.id;await loadResults();await loadRecordBaselines();editingResults.value=results.value.length===0;resultsDialog.value=true
 }
 async function closeScheduledRound(){if(busy.value||publishing.value)return;if(editingResults.value&&Object.values(roundSaveState.value).some(x=>x==='editing'||x==='saving'||x==='error')&&!window.confirm('Some results are not saved yet. Close anyway?'))return;resultsDialog.value=false;editingResults.value=false;await loadSchedule()}
+async function loadSchedulePages(table:string, columns:string, filterColumn:string, ids:string[], orderColumn:string){
+ const rows:any[]=[]
+ const batchSize=50
+ const pageSize=500
+ for(let start=0;start<ids.length;start+=batchSize){
+  const batch=ids.slice(start,start+batchSize)
+  for(let offset=0;;offset+=pageSize){
+   const page=db.from(table).select(columns).in(filterColumn,batch).order(filterColumn)
+   if(orderColumn!==filterColumn)page.order(orderColumn)
+   const {data,error}=await page.range(offset,offset+pageSize-1)
+   if(error)throw error
+   rows.push(...(data||[]))
+   if(!data||data.length<pageSize)break
+  }
+ }
+ return rows
+}
 async function loadSchedule(){
  if(!competitionId.value)return
  scheduleLoading.value=true;scheduleError.value=''
  try{
   const ids=events.value.map(e=>e.id)
   if(!ids.length){scheduleRows.value=[];return}
-  const [rr,ee]=await Promise.all([db.from('event_rounds').select('id,name,round_order,competition_event_id').in('competition_event_id',ids),db.from('event_entries').select('id,competition_event_id').in('competition_event_id',ids)])
-  if(rr.error||ee.error)throw rr.error||ee.error
+  const [roundsAll,entriesAll]=await Promise.all([
+   loadSchedulePages('event_rounds','id,name,round_order,competition_event_id','competition_event_id',ids,'id'),
+   loadSchedulePages('event_entries','id,competition_event_id','competition_event_id',ids,'id')
+  ])
   const raceIds=events.value.filter(e=>usesSprintHeats(e.event_definitions?.name)).map(e=>e.id)
   heatReadiness.value={}
   const finalistIdsByEvent=new Map<string,Set<string>>()
   if(raceIds.length){
    const [alloc,heat,finals]=await Promise.all([
-    db.from('race_heat_allocations').select('competition_event_id,entry_id').in('competition_event_id',raceIds),
-    db.from('race_heat_results').select('competition_event_id,entry_id').in('competition_event_id',raceIds),
-    db.from('race_finalists').select('competition_event_id,entry_id').in('competition_event_id',raceIds)
+    loadSchedulePages('race_heat_allocations','competition_event_id,entry_id','competition_event_id',raceIds,'entry_id'),
+    loadSchedulePages('race_heat_results','competition_event_id,entry_id','competition_event_id',raceIds,'entry_id'),
+    loadSchedulePages('race_finalists','competition_event_id,entry_id','competition_event_id',raceIds,'entry_id')
    ])
-   if(alloc.error||heat.error||finals.error)throw alloc.error||heat.error||finals.error
-   for(const finalist of finals.data||[]){
+   for(const finalist of finals){
     const ids=finalistIdsByEvent.get(finalist.competition_event_id)||new Set<string>()
     ids.add(finalist.entry_id)
     finalistIdsByEvent.set(finalist.competition_event_id,ids)
    }
    for(const id of raceIds){
-    const assigned=(alloc.data||[]).filter(a=>a.competition_event_id===id)
-    const completed=new Set((heat.data||[]).filter(h=>h.competition_event_id===id).map(h=>h.entry_id))
+    const assigned=alloc.filter(a=>a.competition_event_id===id)
+    const completed=new Set(heat.filter(h=>h.competition_event_id===id).map(h=>h.entry_id))
     heatReadiness.value[id]=finalistIdsByEvent.has(id)?'created':assigned.length>0&&assigned.every(a=>completed.has(a.entry_id))?'ready':'pending'
    }
   }
-  const roundsAll=rr.data||[]
-  const resultResponse=roundsAll.length?await db.from('event_results').select('round_id,entry_id,published_at').in('round_id',roundsAll.map(r=>r.id)):null
-  if(resultResponse?.error)throw resultResponse.error
-  const resultAll=resultResponse?.data||[]
+  const resultAll=await loadSchedulePages('event_results','round_id,entry_id,published_at','round_id',roundsAll.map(r=>r.id),'id')
   scheduleRows.value=roundsAll.map(r=>{
    const ev=events.value.find(e=>e.id===r.competition_event_id)
-   const entryIds=new Set((ee.data||[]).filter(e=>e.competition_event_id===r.competition_event_id).map(e=>e.id))
+   const entryIds=new Set(entriesAll.filter(e=>e.competition_event_id===r.competition_event_id).map(e=>e.id))
    const status=(round:any)=>{
     const finalistIds=String(round.name).toLowerCase()==='final'
      ?finalistIdsByEvent.get(round.competition_event_id)
