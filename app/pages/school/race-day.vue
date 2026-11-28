@@ -1,10 +1,17 @@
 <script setup lang="ts">
 definePageMeta({layout:'workspace'})
 const route=useRoute()
+const router=useRouter()
 const db=useSupabaseClient()
 const {schoolId}=useSchool()
 const competitions=ref<any[]>([]),events=ref<any[]>([]),rounds=ref<any[]>([]),entries=ref<any[]>([]),results=ref<any[]>([]),houses=ref<any[]>([]),totals=ref<any[]>([])
 const competitionId=ref(''),eventId=ref(''),roundId=ref('')
+const activeCompetitions=computed(()=>competitions.value.filter(competition=>competition.status==='active'))
+async function chooseCompetition(event: Event){
+ const id=(event.target as HTMLSelectElement).value
+ await router.replace({query:{...route.query,competition:id||undefined}})
+}
+
 const heatRecordBaselines=ref<any[]>([]),heatRecordError=ref(''),activeHeatIndex=ref(0),heatResultsOnly=ref(false),heatDialog=ref(false),heatEvent=ref<any>(null),heatEntries=ref<any[]>([]),heatParticipants=ref<any[]>([]),heatStudents=ref<any[]>([]),heatLoading=ref(false),heatError=ref(''),heatSaving=ref(false),heatSaved=ref(false),heatAllocations=ref<any[]>([]),heatResults=ref<any[]>([]),heatResultRows=ref<Record<string,{status:string;performance_value:string}>>({}),heatResultsSaving=ref(false),heatResultsNotice=ref('')
 const heatLaneCount=computed(()=>Math.max(1,Math.min(12,Number(heatEvent.value?.race_lanes)||8)))
 const heatGroups=computed(()=>{const lanes=heatLaneCount.value;const count=Math.ceil(heatEntries.value.length/lanes);const groups:Array<Array<{entry_id:string;lane:number;name:string;house:string}>>=Array.from({length:count},()=>[]);heatEntries.value.forEach((entry,i)=>{const members=heatParticipants.value.filter(p=>p.entry_id===entry.id).map(p=>heatStudents.value.find(st=>st.id===p.student_id)).filter(Boolean);const name=entry.team_name||members.map(st=>[st.given_name,st.family_name].filter(Boolean).join(' ')).join(', ')||'Unknown participant';const group=i%count;groups[group].push({entry_id:entry.id,lane:Math.floor(i/count)+1,name,house:houses.value.find(h=>h.id===entry.house_id)?.name||'Unassigned'})});return groups})
@@ -555,11 +562,10 @@ async function loadCompetitions(){
    query('school_houses','id,name,colour','school_id',schoolId.value)
   ])
   competitions.value=c;houses.value=h
-  const active=c.filter((competition:any)=>competition.status==='active')
+  const active=activeCompetitions.value
   const requested=typeof route.query.competition==='string'?route.query.competition:''
   if(requested){const match=active.find(x=>x.id===requested);if(match){competitionId.value=match.id;await loadEvents()}else error.value='The selected competition is not active or is unavailable for this school.'}
   else if(active.length===1){competitionId.value=active[0].id;await loadEvents()}
-  else if(active.length>1)error.value='More than one active competition was found for this school. Resolve this in Competitions before using Race Day.'
  }catch(e:any){error.value=e.message||'Unable to load competitions'}finally{loading.value=false}
 }
 async function loadEvents(){
@@ -865,8 +871,15 @@ watch([schoolId,()=>route.query.competition],loadCompetitions,{immediate:true})
  <p v-if="error" role="alert" class="rounded-xl border border-red-300 bg-red-50 p-4 text-red-700">{{error}}</p>
  <p v-if="notice" role="status" class="rounded-xl border border-green-300 bg-green-50 p-4 text-green-800">{{notice}}</p>
  <UiPanel>
- <div class="mb-4 flex items-center justify-between gap-3"><div><h2 class="text-lg font-bold">Event Day running order</h2><p class="text-xs text-[var(--muted)]">Scheduled times are set by the School Admin.</p></div><button type="button" class="rounded-lg border border-[var(--border)] px-3 py-2 text-sm" :disabled="scheduleLoading" @click="loadSchedule">Refresh</button></div>
- <p v-if="!competitionId&&!loading" class="text-sm">No active competition. Activate a competition to begin Event Day.</p>
+ <div class="mb-4 flex items-center justify-between gap-3"><div><h2 class="text-lg font-bold">Event Day running order</h2><p class="text-xs text-[var(--muted)]">Scheduled times are set by the School Admin.</p></div><button type="button" class="rounded-lg border border-[var(--border)] px-3 py-2 text-sm" :disabled="!competitionId||loading||scheduleLoading" @click="loadSchedule">Refresh</button></div>
+ <div v-if="activeCompetitions.length>1||(activeCompetitions.length===1&&!competitionId&&!loading)" class="mb-3 flex flex-wrap items-center gap-2">
+  <label for="event-day-competition" class="text-sm font-semibold">Competition</label>
+  <select id="event-day-competition" :value="competitionId" :disabled="loading||scheduleLoading" @change="chooseCompetition" class="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm">
+   <option value="" disabled>Choose an active competition</option>
+   <option v-for="competition in activeCompetitions" :key="competition.id" :value="competition.id">{{competition.name}}</option>
+  </select>
+ </div>
+ <p v-if="!competitionId&&!loading&&!activeCompetitions.length&&!error" class="text-sm">No active competition. Activate a competition to begin Event Day.</p>
  <p v-if="scheduleError" role="alert" class="text-sm text-red-600">{{scheduleError}}</p>
  <div v-if="scheduleDates.length>1||(scheduleDates.length===1&&hasUnscheduledRows)" class="mb-3 flex items-center gap-2">
   <label for="schedule-day" class="text-sm font-semibold">Day</label>
