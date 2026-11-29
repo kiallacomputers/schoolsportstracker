@@ -28,8 +28,8 @@ const improved=computed(()=>current.value?matching.value.filter(r=>timeBased.val
 function downloadRecordCsvTemplate(){
  const csv=[
   recordCsvHeaders.join(','),
-  'SR,100 m,Under 13,Boys,0:14:52,Example Holder,2025-03-15',
-  'ISR,100 m,Under 13,Boys,0:13:85,Example Holder,2025-04-10'
+  'SR,100 m,Under 13,Boys,0:14:52,Example Holder,2025-03-15,',
+  'ISR,100 m,Under 13,Boys,0:13:85,Example Holder,2025-04-10,'
  ].join('\r\n')+'\r\n'
  const url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8;'}))
  const link=document.createElement('a')
@@ -63,7 +63,7 @@ async function previewImport(event:Event){
 async function importRecords(){
  const school=schoolId.value
  if(!school||busy.value||readingCsv.value||!importRows.value.length)return
- const rows=importRows.value.map(row=>({...row,school_id:school}))
+ const rows=importRows.value.map(row=>({...row,school_id:school,source_result_id:null}))
  busy.value=true;error.value='';notice.value=''
  try{
   const {error:e}=await db.from('school_records').upsert(rows,{onConflict:recordConflict})

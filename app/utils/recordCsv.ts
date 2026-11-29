@@ -1,6 +1,6 @@
 import { parseCsvRecords } from './csv'
 
-export const recordCsvHeaders = ['record_type', 'event', 'age_group', 'division', 'performance', 'holder_name', 'achieved_on']
+export const recordCsvHeaders = ['record_type', 'event', 'age_group', 'division', 'performance', 'holder_name', 'achieved_on', 'notes']
 
 type RecordEvent = {
   event_definition_id: string
@@ -23,7 +23,7 @@ export function parseRecordCsv(source: string, events: RecordEvent[]) {
   for (const required of recordCsvHeaders.slice(0, 6)) {
     if (!header.includes(required)) throw new Error(`Missing column ${required}`)
   }
-  if (new Set(header).size !== header.length || header.some(key => ![...recordCsvHeaders, 'notes'].includes(key))) {
+  if (new Set(header).size !== header.length || header.some(key => !recordCsvHeaders.includes(key))) {
     throw new Error('Use the column names in the template, with each column listed once.')
   }
   if (!records.length || records.length > 2000) throw new Error('Choose a CSV containing 1 to 2,000 records.')
@@ -74,7 +74,8 @@ export function parseRecordCsv(source: string, events: RecordEvent[]) {
       record_scope: scope,
       holder_name: holder,
       performance_value: performance!,
-      achieved_on: achieved || null
+      achieved_on: achieved || null,
+      ...(header.includes('notes') ? { notes: read('notes') } : {})
     }
   })
 }
