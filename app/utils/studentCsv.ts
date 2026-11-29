@@ -1,3 +1,5 @@
+import { parseCsvRecords } from './csv'
+
 export const studentCsvHeaders = [
   'student_number', 'given_name', 'family_name', 'year_level', 'house',
   'date_of_birth', 'email', 'gender', 'sporting_division'
@@ -7,27 +9,7 @@ type StudentCsvField = typeof studentCsvHeaders[number]
 export type StudentCsvRow = Record<StudentCsvField, string> & { line: number }
 
 export function parseStudentCsv(source: string, houses: string[]) {
-  const input = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
-  const records: { cells: string[]; line: number }[] = []
-  const field = /(?:"((?:[^"]|"")*)"|([^",\n]*))([,\n]|$)/y
-  let cells: string[] = []
-  let line = 1
-  let recordLine = 1
-  while (field.lastIndex < input.length) {
-    const match = field.exec(input)
-    if (!match) throw new Error(`Line ${line}: invalid CSV quoting`)
-    cells.push((match[1]?.replace(/""/g, '"') ?? match[2] ?? '').trim())
-    line += match[0].split('\n').length - 1
-    if (match[3] !== ',') {
-      if (cells.some(Boolean)) records.push({ cells, line: recordLine })
-      cells = []
-      recordLine = line
-    }
-  }
-  if (cells.length) {
-    cells.push('')
-    if (cells.some(Boolean)) records.push({ cells, line: recordLine })
-  }
+  const records = parseCsvRecords(source)
   const header = records.shift()?.cells.map(value => value.toLowerCase()) ?? []
   for (const required of studentCsvHeaders.slice(0, 4)) {
     if (!header.includes(required)) throw new Error(`Missing column ${required}`)

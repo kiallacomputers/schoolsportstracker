@@ -1,10 +1,16 @@
 <script setup lang="ts">
+import { parseRecordCsv, parseRecordTime, recordCsvHeaders } from '~/utils/recordCsv'
 definePageMeta({layout:'workspace'})
 const db=useSupabaseClient()
 const {schoolId}=useSchool()
 const definitions=ref<any[]>([]),records=ref<any[]>([]),candidates=ref<any[]>([]),schoolEvents=ref<any[]>([])
 const selectedDefinition=ref(''),ageGroup=ref(''),division=ref(''),holder=ref(''),value=ref(''),achieved=ref('')
 const busy=ref(false),error=ref(''),notice=ref(''),confirm=ref(false),recordScope=ref('SR')
+const importRows=ref<ReturnType<typeof parseRecordCsv>>([])
+const importFile=ref<HTMLInputElement>()
+const readingCsv=ref(false)
+const recordConflict='school_id,event_definition_id,age_group,division,record_scope'
+
 const definition=computed(()=>definitions.value.find(d=>d.id===selectedDefinition.value))
 const availableDefinitions=computed(()=>definitions.value.filter(d=>schoolEvents.value.some(e=>e.event_definition_id===d.id)))
 const availableAges=computed(()=>[...new Set(schoolEvents.value.filter(e=>e.event_definition_id===selectedDefinition.value).map(e=>e.age_group||''))].sort())
@@ -16,18 +22,60 @@ const orderedRecords=computed(()=>[...records.value].sort((a,b)=>String(a.event_
 const current=computed(()=>records.value.find(r=>r.event_definition_id===selectedDefinition.value&&r.age_group===ageGroup.value&&r.division===division.value&&r.record_scope===recordScope.value))
 const timeBased=computed(()=>definition.value?.measurement?.startsWith('time'))
 const formatTime=(ms:number)=>{const h=Math.round(ms/10);return Math.floor(h/6000)+':'+String(Math.floor(h%6000/100)).padStart(2,'0')+':'+String(h%100).padStart(2,'0')}
-const parseTime=(raw:string)=>{const m=/^(\d+):([0-5]\d):([0-9]{2})$/.exec(raw.trim());if(!m)return null;const ms=(Number(m[1])*60+Number(m[2]))*1000+Number(m[3])*10;return Number.isSafeInteger(ms)&&ms>0?ms:null}
 const format=(v:number)=>definition.value?.measurement==='distance_mm'?(v/1000).toFixed(3)+' m':definition.value?.measurement==='time_ms'?formatTime(v):String(v)
 const matching=computed(()=>candidates.value.filter(r=>r.competition_type===(recordScope.value==='ISR'?'inter_school':'intra_school')&&r.event_definition_id===selectedDefinition.value&&r.age_group===ageGroup.value&&r.division===division.value&&r.status==='valid'&&r.published_at&&r.performance_value>0))
 const improved=computed(()=>current.value?matching.value.filter(r=>timeBased.value?r.performance_value<current.value.performance_value:r.performance_value>current.value.performance_value).sort((a,b)=>timeBased.value?a.performance_value-b.performance_value:b.performance_value-a.performance_value):[])
 function downloadRecordCsvTemplate(){
- const columns=['record_type','event','age_group','division','performance','holder_name','achieved_on','notes']
- const csv=columns.join(',')+'\r\n'+'SR,100m Spirit,Under 13,Boys,0:14:52,John Smith,2025-03-15,Example record - delete before importing'+'\r\n'+'ISR,100m Spirit,Under 13,Boys,0:13:85,Jane Example,2025-04-10,Example ISR record - delete before importing'+'\r\n'
+ const csv=[
+  recordCsvHeaders.join(','),
+  'SR,100 m,Under 13,Boys,0:14:52,Example Holder,2025-03-15',
+  'ISR,100 m,Under 13,Boys,0:13:85,Example Holder,2025-04-10'
+ ].join('\r\n')+'\r\n'
  const url=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8;'}))
  const link=document.createElement('a')
  link.href=url;link.download='sportstracker-school-records-template.csv'
  document.body.appendChild(link);link.click();link.remove()
  URL.revokeObjectURL(url)
+}
+function clearImport(){
+ importRows.value=[]
+ if(importFile.value)importFile.value.value=''
+}
+async function previewImport(event:Event){
+ const file=(event.target as HTMLInputElement).files?.[0]
+ importRows.value=[];error.value='';notice.value=''
+ if(!file||!schoolId.value)return
+ const school=schoolId.value
+ readingCsv.value=true
+ try{
+  if(file.size>2*1024*1024)throw new Error('Choose a CSV under 2 MB')
+  const source=await file.text()
+  if(school!==schoolId.value)return
+  const configuredEvents=schoolEvents.value.flatMap(event=>{
+   const definition=definitions.value.find(item=>item.id===event.event_definition_id)
+   return definition?[{...event,name:definition.name,measurement:definition.measurement}]:[]
+  })
+  importRows.value=parseRecordCsv(source,configuredEvents)
+ }catch(e:any){
+  if(school===schoolId.value)error.value=e.message||'Unable to read the record CSV'
+ }finally{readingCsv.value=false}
+}
+async function importRecords(){
+ const school=schoolId.value
+ if(!school||busy.value||readingCsv.value||!importRows.value.length)return
+ const rows=importRows.value.map(row=>({...row,school_id:school}))
+ busy.value=true;error.value='';notice.value=''
+ try{
+  const {error:e}=await db.from('school_records').upsert(rows,{onConflict:recordConflict})
+  if(e)throw e
+  if(school===schoolId.value){
+   clearImport()
+   await load()
+   if(school===schoolId.value)notice.value=`Imported ${rows.length} school ${rows.length===1?'record':'records'}`
+  }
+ }catch(e:any){
+  if(school===schoolId.value)error.value=e.message||'Unable to import school records'
+ }finally{busy.value=false}
 }
 function resetForm(){holder.value=current.value?.holder_name||'';value.value=current.value?(timeBased.value?formatTime(Number(current.value.performance_value)):String(current.value.performance_value)):'';achieved.value=current.value?.achieved_on||''}
 async function load(){
@@ -53,14 +101,14 @@ async function save(){
  busy.value=true;error.value='';notice.value=''
  try{
   if(!ageGroup.value||!division.value||!schoolEvents.value.some(e=>e.event_definition_id===selectedDefinition.value&&e.age_group===ageGroup.value&&e.division===division.value))throw new Error('Select a configured event, age group and division before saving the record')
-  const n=timeBased.value?parseTime(value.value):Number(value.value)
+  const n=timeBased.value?parseRecordTime(value.value):Number(value.value)
   if(!holder.value.trim()||n===null||!Number.isSafeInteger(n)||n<=0)throw new Error(timeBased.value?'Enter a record holder and a time in M:SS:HH format (e.g. 0:14:80)':'Enter a holder and a positive whole-number performance')
-  const {error:e}=await db.from('school_records').upsert({school_id:schoolId.value,event_definition_id:selectedDefinition.value,age_group:ageGroup.value,division:division.value,record_scope:recordScope.value,holder_name:holder.value.trim(),performance_value:n,achieved_on:achieved.value||null},{onConflict:'school_id,event_definition_id,age_group,division,record_scope'})
+  const {error:e}=await db.from('school_records').upsert({school_id:schoolId.value,event_definition_id:selectedDefinition.value,age_group:ageGroup.value,division:division.value,record_scope:recordScope.value,holder_name:holder.value.trim(),performance_value:n,achieved_on:achieved.value||null},{onConflict:recordConflict})
   if(e)throw e
   confirm.value=false;await load();notice.value='School record saved'
  }catch(e:any){error.value=e.message||'Unable to save record'}finally{busy.value=false}
 }
-watch(schoolId,load,{immediate:true})
+watch(schoolId,()=>{clearImport();return load()},{immediate:true})
 watch(selectedDefinition,selectFirstAge)
 watch(ageGroup,selectFirstDivision)
 watch([selectedDefinition,ageGroup,division,recordScope],resetForm)
@@ -68,7 +116,17 @@ watch([selectedDefinition,ageGroup,division,recordScope],resetForm)
 <template>
 <div class="space-y-6">
  <UiPageHeader title="School Records" description="Maintain historical baselines; publishing results automatically updates verified records."/>
- <div class="flex flex-col items-start gap-2"><button type="button" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white" @click="downloadRecordCsvTemplate">Download CSV template</button><span class="max-w-3xl break-words text-sm text-[var(--muted)]">Use SR or ISR for record_type. Enter race times as M:SS:HH, dates as YYYY-MM-DD, and one record per row.</span></div>
+ <div class="flex flex-col items-start gap-3">
+  <button type="button" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white" @click="downloadRecordCsvTemplate">Download CSV template</button>
+  <p id="records-csv-help" class="max-w-3xl text-sm text-[var(--muted)]">Replace the example rows with your school’s configured events, age groups and divisions. Use SR or ISR, race times in M:SS:HH, distances in millimetres, and dates in YYYY-MM-DD.</p>
+  <label class="text-sm font-semibold">Choose records CSV
+   <input ref="importFile" type="file" accept=".csv,text/csv" aria-describedby="records-csv-help" :disabled="busy||readingCsv||!schoolId" class="ml-2 text-sm" @change="previewImport"/>
+  </label>
+  <div v-if="importRows.length" class="flex flex-wrap items-center gap-3">
+   <p role="status" class="text-sm">{{importRows.length}} ready to import. Matching records will be replaced.</p>
+   <button type="button" :disabled="busy" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50" @click="importRecords">Import records</button>
+  </div>
+ </div>
  <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-red-700">{{error}}</p>
  <p v-if="notice" role="status" class="text-green-600">{{notice}}</p>
  <UiPanel>
