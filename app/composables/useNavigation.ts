@@ -8,7 +8,7 @@ export function useNavigation() {
       {label:'Staff',to:'/school/staff'+suffix},
       {label:'Students',to:'/school/students'+suffix},
       {label:'Competitions',to:'/school/competitions'+suffix},
-      {label:'Registrations',to:'/school/entries'+suffix},
+      {label:'Registrations',to:'/school/registrations'+suffix},
       {label:'Event Day',to:'/school/race-day'+suffix},
       {label:'Results',to:'/school/results'+suffix},
       {label:'School Records',to:'/school/records'+suffix},
