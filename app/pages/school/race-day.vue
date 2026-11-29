@@ -303,18 +303,23 @@ async function loadSchedulePages(table:string, columns:string, filterColumn:stri
  }
  return rows
 }
+let scheduleRequest=0
 async function loadSchedule(){
- if(!competitionId.value)return
+ const competition=competitionId.value
+ if(!competition)return
+ const request=++scheduleRequest
+ const isCurrent=()=>request===scheduleRequest&&competitionId.value===competition
  scheduleLoading.value=true;scheduleError.value=''
  try{
-  const ids=events.value.map(e=>e.id)
-  if(!ids.length){scheduleRows.value=[];return}
+  const currentEvents=await query('competition_events','id,competition_id,event_definition_id,age_group,division,is_team,min_age,max_age,max_participants,race_lanes,scheduled_on,starts_at,venue,schedule_order,event_definitions(name,measurement)','competition_id',competition)
+  if(!isCurrent())return
+  const ids=currentEvents.map(e=>e.id)
   const [roundsAll,entriesAll]=await Promise.all([
    loadSchedulePages('event_rounds','id,name,round_order,competition_event_id','competition_event_id',ids,'id'),
    loadSchedulePages('event_entries','id,competition_event_id','competition_event_id',ids,'id')
   ])
-  const raceIds=events.value.filter(e=>usesSprintHeats(e.event_definitions?.name)).map(e=>e.id)
-  heatReadiness.value={}
+  const raceIds=currentEvents.filter(e=>usesSprintHeats(e.event_definitions?.name)).map(e=>e.id)
+  const readiness:typeof heatReadiness.value={}
   const finalistIdsByEvent=new Map<string,Set<string>>()
   const eventsWithHeatAllocations=new Set<string>()
   if(raceIds.length){
@@ -332,12 +337,15 @@ async function loadSchedule(){
    for(const id of raceIds){
     const assigned=alloc.filter(a=>a.competition_event_id===id)
     const completed=new Set(heat.filter(h=>h.competition_event_id===id).map(h=>h.entry_id))
-    heatReadiness.value[id]=finalistIdsByEvent.has(id)?'created':assigned.length>0&&assigned.every(a=>completed.has(a.entry_id))?'ready':'pending'
+    readiness[id]=finalistIdsByEvent.has(id)?'created':assigned.length>0&&assigned.every(a=>completed.has(a.entry_id))?'ready':'pending'
    }
   }
   const resultAll=await loadSchedulePages('event_results','round_id,entry_id,published_at','round_id',roundsAll.map(r=>r.id),'id')
+  if(!isCurrent())return
+  events.value=currentEvents
+  heatReadiness.value=readiness
   scheduleRows.value=roundsAll.map(r=>{
-   const ev=events.value.find(e=>e.id===r.competition_event_id)
+   const ev=currentEvents.find(e=>e.id===r.competition_event_id)
    const entryIds=new Set(entriesAll.filter(e=>e.competition_event_id===r.competition_event_id).map(e=>e.id))
    const status=(round:any)=>{
     const finalistIds=String(round.name).toLowerCase()==='final'
@@ -351,7 +359,8 @@ async function loadSchedule(){
    const locked=roundsAll.some(prev=>prev.competition_event_id===r.competition_event_id&&(prev.round_order??0)<(r.round_order??0)&&status(prev)!=='Published')
    return {...r,registered_count:entryIds.size,has_heat_allocations:eventsWithHeatAllocations.has(r.competition_event_id),event_id:r.competition_event_id,event_name:ev?.event_definitions?.name||'Event',age_group:ev?.age_group||'',division:ev?.division||'',scheduled_on:ev?.scheduled_on,starts_at:ev?.starts_at,venue:ev?.venue,schedule_order:ev?.schedule_order,locked,status:status(r)==='Published'?'Published':locked?'Awaiting previous round':status(r)}
   })
- }catch(e:any){scheduleError.value=e.message||'Unable to load running order'}finally{scheduleLoading.value=false}
+ }catch(e:any){if(isCurrent())scheduleError.value=e.message||'Unable to load running order'}
+ finally{if(request===scheduleRequest)scheduleLoading.value=false}
 }
 
 const completedRoundIds=ref<string[]>([])
@@ -575,13 +584,12 @@ async function loadEvents(){
  if(!competitionId.value)return
  loading.value=true;error.value=''
  try{
-  const [e,t]=await Promise.all([
-   query('competition_events','id,competition_id,event_definition_id,age_group,division,is_team,min_age,max_age,max_participants,race_lanes,scheduled_on,starts_at,venue,schedule_order,event_definitions(name,measurement)','competition_id',competitionId.value),
-   query('competition_house_totals','competition_id,school_id,house_id,total_points,scored_results','competition_id',competitionId.value)
+  const [t]=await Promise.all([
+   query('competition_house_totals','competition_id,school_id,house_id,total_points,scored_results','competition_id',competitionId.value),
+   loadStudents(),
+   loadSchedule()
   ])
-  events.value=e;totals.value=t.filter((v:any)=>v.school_id===schoolId.value)
-  await loadStudents()
-  await loadSchedule()
+  totals.value=t.filter((v:any)=>v.school_id===schoolId.value)
  }catch(e:any){error.value=e.message||'Unable to load events'}finally{loading.value=false}
 }
 async function loadRounds(){
