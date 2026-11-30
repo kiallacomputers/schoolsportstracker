@@ -7,6 +7,11 @@ const competitions=ref<any[]>([]),events=ref<any[]>([]),rounds=ref<any[]>([]),re
 const competitionId=ref(''),eventId=ref(''),roundId=ref('')
 const busy=ref(false),error=ref('')
 const selectedCompetition=computed(()=>competitions.value.find(c=>c.id===competitionId.value))
+type OfficialHouseStanding = { place: number; house: string; total_points: number; team_points: number }
+const officialHouseStandings=computed<OfficialHouseStanding[]>(()=>{
+ const standings=selectedCompetition.value?.scoring_scheme?.historical_source?.official_house_standings
+ return Array.isArray(standings)?standings:[]
+})
 const showHouse=computed(()=>selectedCompetition.value?.scoring_format!=='individual')
 const showIndividual=computed(()=>['individual','both'].includes(selectedCompetition.value?.scoring_format))
 const individualTotals=ref<any[]>([]),individualError=ref('')
@@ -56,7 +61,7 @@ async function loadCompetitions(){
  if(!schoolId.value)return
  busy.value=true
  try{
-  const [c,h]=await Promise.all([get('competitions','id,name,status,organiser_school_id,school_year,scoring_format','organiser_school_id',schoolId.value),get('school_houses','id,name,colour','school_id',schoolId.value)])
+  const [c,h]=await Promise.all([get('competitions','id,name,status,organiser_school_id,school_year,scoring_format,scoring_scheme','organiser_school_id',schoolId.value),get('school_houses','id,name,colour','school_id',schoolId.value)])
   competitions.value=c.sort((a,b)=>a.name.localeCompare(b.name));houses.value=h
   const requested=typeof route.query.competition==='string'?route.query.competition:''
   competitionId.value=requested?(c.find(x=>x.id===requested)?.id||''):(c.find(x=>x.status==='active')?.id||c[0]?.id||'')
@@ -128,12 +133,21 @@ watch([schoolId,()=>route.query.competition],loadCompetitions,{immediate:true})
   </UiPanel>
   <UiPanel v-if="showHouse">
    <h2 class="mb-3 text-xl font-bold">House leaderboard</h2>
+   <template v-if="officialHouseStandings.length">
+    <p class="mb-3 text-sm text-[var(--muted)]">Official standings from the original carnival reports.</p>
+    <div v-for="standing in officialHouseStandings" :key="standing.place" class="flex items-center justify-between gap-3 border-b border-[var(--border)] py-3">
+     <div><strong>{{standing.place}} · {{standing.house}}</strong><p class="text-xs text-[var(--muted)]">Team event points: {{standing.team_points}}</p></div>
+     <strong>{{standing.total_points}} pts</strong>
+    </div>
+   </template>
+   <template v-else>
    <p class="mb-3 text-sm text-[var(--muted)]">{{selectedCompetition?.name}} · Published points only</p>
    <p v-if="!orderedTotals.length" class="text-sm text-[var(--muted)]">No house points have been published yet.</p>
    <div v-for="(t,i) in orderedTotals" :key="t.house_id" class="flex items-center justify-between gap-3 border-b border-[var(--border)] py-3">
     <div class="flex items-center gap-3"><strong class="w-6">{{i+1}}</strong><span class="h-4 w-4 shrink-0 rounded-full" :style="{background:houses.find(h=>h.id===t.house_id)?.colour||'#64748b'}"/><span class="font-semibold">{{houseName(t.house_id)}}</span></div>
     <strong>{{Number(t.total_points)}} pts</strong>
    </div>
+   </template>
   </UiPanel>
  <UiPanel v-if="showIndividual"><h2 class="mb-3 text-xl font-bold">Individual championships</h2><p class="mb-3 text-sm text-[var(--muted)]">Published individual final results only. Relay points excluded.</p><p v-if="individualError" class="text-red-600">{{individualError}}</p><p v-else-if="!individualTotals.length">No individual championship points published yet.</p><div v-for="t in individualTotals" :key="t.student_id+'|'+t.age_group+'|'+t.division" class="flex justify-between gap-3 border-b border-[var(--border)] py-3"><div><strong>{{t.rank}} · {{t.student_name}}</strong><p class="text-xs text-[var(--muted)]">{{t.age_group}} · {{t.division}}</p></div><strong>{{t.total_points}} pts</strong></div></UiPanel>
  </div>
