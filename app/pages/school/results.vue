@@ -2,7 +2,7 @@
 definePageMeta({layout:'workspace'})
 const route=useRoute()
 const db=useSupabaseClient()
-const {schoolId}=useSchool()
+const {schoolId,schoolRole}=useSchool()
 const competitions=ref<any[]>([]),events=ref<any[]>([]),rounds=ref<any[]>([]),results=ref<any[]>([]),entries=ref<any[]>([]),participants=ref<any[]>([]),students=ref<any[]>([]),houses=ref<any[]>([]),totals=ref<any[]>([])
 const competitionId=ref(''),eventId=ref(''),roundId=ref('')
 const busy=ref(false),error=ref('')
@@ -106,6 +106,7 @@ watch([schoolId,()=>route.query.competition],loadCompetitions,{immediate:true})
 <template>
 <div class="space-y-6">
  <UiPageHeader title="Results & Leaderboards" description="Published competition results and championship standings."/>
+ <NuxtLink v-if="['school_admin', 'platform_admin'].includes(schoolRole)" :to="{path:'/school/historical-results',query:{school:schoolId}}" class="inline-block rounded border border-[var(--border)] px-3 py-2">Historical Results</NuxtLink>
  <p v-if="error" role="alert" class="rounded-xl border border-red-300 bg-red-50 p-4 text-red-700">{{error}}</p>
  <UiPanel>
   <div class="grid gap-4 md:grid-cols-3">
