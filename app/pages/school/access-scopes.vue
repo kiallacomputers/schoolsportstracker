@@ -3,7 +3,7 @@ definePageMeta({layout:'workspace'})
 type Scope={id:string;name:string;description:string;permissions:string[]}
 type Member={user_id:string;role:string;profiles:{display_name:string|null}|null}
 type Assignment={scope_id:string;user_id:string}
-const groups=[["Students",["students.view","students.create","students.edit"]],["Houses",["houses.view","houses.create","houses.edit"]],["Staff",["staff.view"]],["Competitions",["competitions.view","competitions.create","competitions.edit","competitions.manage"]],["Registrations",["registrations.view","registrations.create","registrations.edit"]],["Race day",["race_day.view","race_day.manage","race_day.enter_results"]],["Results",["results.view","results.edit","results.publish"]],["Records & reports",["records.view","records.export","records.manage"]],["School settings",["school_settings.manage"]]]
+const groups=[["Students",["students.view","students.create","students.edit"]],["Houses",["houses.view","houses.create","houses.edit"]],["Staff",["staff.view"]],["Competitions",["competitions.view","competitions.create","competitions.edit","competitions.manage"]],["Registrations",["registrations.view","registrations.create","registrations.edit"]],["Score Entry",["scorer.enter"]],["Race day",["race_day.view","race_day.manage","race_day.enter_results"]],["Results",["results.view","results.edit","results.publish"]],["Records & reports",["records.view","records.export","records.manage"]],["School settings",["school_settings.manage"]]]
 const db=useSupabaseClient(),{schoolId,schoolOptions,schoolRole,platformAdmin}=useSchool()
 const admin=computed(()=>platformAdmin.value||schoolRole.value==='school_admin')
 const scopes=ref<Scope[]>([]),members=ref<Member[]>([]),assignments=ref<Assignment[]>([])

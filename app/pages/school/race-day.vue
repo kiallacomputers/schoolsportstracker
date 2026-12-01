@@ -3,7 +3,7 @@ definePageMeta({layout:'workspace'})
 const route=useRoute()
 const router=useRouter()
 const db=useSupabaseClient()
-const {schoolId}=useSchool()
+const {schoolId,schoolRole}=useSchool()
 const competitions=ref<any[]>([]),events=ref<any[]>([]),rounds=ref<any[]>([]),entries=ref<any[]>([]),results=ref<any[]>([]),houses=ref<any[]>([]),totals=ref<any[]>([])
 const competitionId=ref(''),eventId=ref(''),roundId=ref('')
 const activeCompetitions=computed(()=>competitions.value.filter(competition=>competition.status==='active'))
@@ -886,7 +886,7 @@ watch([schoolId,()=>route.query.competition],loadCompetitions,{immediate:true})
 </script>
 <template>
 <div class="space-y-6">
- <header><h1 class="text-3xl font-extrabold">Event Day</h1><p class="mt-2 text-[var(--muted)]">Enter results, publish placings and monitor house points.</p></header>
+ <header><div class="flex flex-wrap items-center justify-between gap-3"><h1 class="text-3xl font-extrabold">Event Day</h1><NuxtLink v-if="['school_admin','platform_admin'].includes(schoolRole)" :to="{path:'/school/score-entry',query:{school:schoolId}}" class="rounded-lg bg-blue-700 px-4 py-3 font-semibold text-white">Score Entry</NuxtLink></div><p class="mt-2 text-[var(--muted)]">Enter results, publish placings and monitor house points.</p></header>
  <p v-if="error" role="alert" class="rounded-xl border border-red-300 bg-red-50 p-4 text-red-700">{{error}}</p>
  <p v-if="notice" role="status" class="rounded-xl border border-green-300 bg-green-50 p-4 text-green-800">{{notice}}</p>
  <UiPanel>
