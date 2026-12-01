@@ -4,5 +4,5 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
   supabase: { redirect: false },
   runtimeConfig: { schoolEnquiryServiceKey: '', public: { turnstileSiteKey: '' } },
-  app: { head: { title: 'School Sports Tracker', meta: [{ name: 'description', content: 'School sports and competition management' }] } }
+  app: { head: { script: [{ src: '/auth-recovery.js', tagPriority: 'critical' }], title: 'School Sports Tracker', meta: [{ name: 'description', content: 'School sports and competition management' }] } }
 })
