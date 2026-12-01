@@ -3,6 +3,31 @@ definePageMeta({layout:'workspace'})
 const db=useSupabaseClient()
 const {platformAdmin}=useSchool()
 const email=ref(''),busy=ref(false),error=ref(''),notice=ref(''),confirm=ref(false),invitations=ref<any[]>([])
+const recoveryEmail = ref('')
+const recoveryBusy = ref(false)
+
+async function sendRecovery() {
+ if (!platformAdmin.value || recoveryBusy.value) return
+ recoveryBusy.value = true
+ error.value = ''
+ notice.value = ''
+ try {
+  const { data: { session } } = await db.auth.getSession()
+  if (!session?.access_token) throw new Error('Please sign in again')
+  const result = await $fetch<{ message: string }>('/api/platform-admin/password-reset', {
+   method: 'POST',
+   headers: { Authorization: 'Bearer ' + session.access_token },
+   body: { email: recoveryEmail.value },
+  })
+  notice.value = result.message
+  recoveryEmail.value = ''
+ } catch (failure: any) {
+  error.value = failure?.data?.statusMessage || failure?.message || 'Could not send the password reset.'
+ } finally {
+  recoveryBusy.value = false
+ }
+}
+
 async function load(){
  if(!platformAdmin.value)return
  const r=await db.from('platform_admin_invitations').select('id,email,created_at,expires_at,accepted_at,revoked_at').order('created_at',{ascending:false})
@@ -40,6 +65,15 @@ watch(platformAdmin,()=>{void load()},{immediate:true})
    <form class="flex flex-wrap items-end gap-3" @submit.prevent="requestInvite">
     <label class="min-w-[240px] flex-1 text-sm font-semibold">Email address<input v-model="email" type="email" autocomplete="email" required maxlength="254" placeholder="administrator@example.com" class="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3"/></label>
     <button type="submit" :disabled="busy" class="rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white disabled:opacity-50">Send invitation</button>
+   </form>
+  </UiPanel>
+  <UiPanel>
+   <h2 class="mb-3 text-lg font-bold">Send password reset</h2>
+   <form class="flex flex-wrap items-end gap-3" @submit.prevent="sendRecovery">
+    <label class="min-w-[240px] flex-1 text-sm font-semibold">Account email
+     <input v-model="recoveryEmail" type="email" required maxlength="254" class="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3">
+    </label>
+    <button type="submit" :disabled="recoveryBusy" class="rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white disabled:opacity-50">{{ recoveryBusy ? 'Sending…' : 'Send password reset' }}</button>
    </form>
   </UiPanel>
   <UiPanel>

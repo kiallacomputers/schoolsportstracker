@@ -12,11 +12,13 @@ let recoveryUser = ''
 onMounted(async () => {
   try {
     const browser = window as Window & {
-      takeSportsTrackerRecovery?: () => { access_token: string; refresh_token: string }
+      takeSportsTrackerRecovery?: () => { token_hash: string } | { access_token: string; refresh_token: string }
     }
     const tokens = browser.takeSportsTrackerRecovery?.()
     if (!tokens) { state.value = 'invalid'; return }
-    const { data, error: failure } = await db.auth.setSession(tokens)
+    const { data, error: failure } = 'token_hash' in tokens
+      ? await db.auth.verifyOtp({ type: 'recovery', token_hash: tokens.token_hash })
+      : await db.auth.setSession(tokens)
     if (failure || !data.user) { state.value = 'invalid'; return }
     recoveryUser = data.user.id
     state.value = 'ready'
