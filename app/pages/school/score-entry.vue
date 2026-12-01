@@ -50,7 +50,7 @@ async function refreshEvents() {
   if (failure) throw failure
   events.value = data ?? []
   if (!competitions.value.some(([id]) => id === competition.value)) competition.value = competitions.value[0]?.[0] ?? ''
-  if (!competitionEvents.value.some(e => e.event_id === eventId.value)) eventId.value = ''
+  if (!competitionEvents.value.some(e => e.event_id === eventId.value)) eventId.value = competitionEvents.value.length === 1 ? competitionEvents.value[0]!.event_id : ''
   await refreshEntries(version)
  } catch (failure: any) {
   if (version === loadVersion) error.value = failure.message || 'Unable to load today’s events.'
@@ -81,7 +81,8 @@ async function refreshEntries(version = ++loadVersion) {
  }
 }
 function selectRound() {
- entryId.value = roundEntries.value.find(e => e.lane !== null && e.lane === preferredLane.value)?.entry_id ?? ''
+ entryId.value = roundEntries.value.find(e => e.lane !== null && e.lane === preferredLane.value)?.entry_id ??
+  (roundEntries.value.length === 1 && roundEntries.value[0]!.lane !== null ? roundEntries.value[0]!.entry_id : '')
  elapsed.value = 0
  metres.value = ''
 }
@@ -176,6 +177,7 @@ onBeforeUnmount(() => { clearInterval(ticker); window.removeEventListener('onlin
   </header>
   <main class="mx-auto max-w-2xl space-y-4 px-4 py-6">
    <h1 class="text-3xl font-bold">Score Entry</h1>
+   <h2 v-if="!admin && events.length" class="font-semibold">My assignments</h2>
    <p role="status" v-if="notice" class="rounded-xl bg-emerald-100 p-3 text-emerald-900">{{ notice }}</p>
    <p role="alert" v-if="error" class="rounded-xl bg-red-100 p-3 text-red-900">{{ error }}</p>
    <section v-if="pending" class="space-y-3 rounded-xl border border-amber-400 bg-amber-50 p-4">
@@ -188,7 +190,7 @@ onBeforeUnmount(() => { clearInterval(ticker); window.removeEventListener('onlin
      <select v-model="schoolId" :disabled="locked" class="mt-1 block min-h-12 w-full rounded border p-2" @change="competition=''; eventId=''; refreshEvents()"><option v-for="s in schools" :key="s.id" :value="s.id">{{s.name}}</option></select>
     </label>
     <p v-if="loading" role="status">Loading score entry…</p>
-    <p v-else-if="!events.length && !error">No active competition is available today for this account.</p>
+    <p v-else-if="!events.length && !error">{{ admin ? 'No active competition is available today for this account.' : 'You have no scoring assignments today.' }}</p>
     <template v-if="events.length">
      <label class="block font-semibold">Competition
       <select v-model="competition" :disabled="locked" class="mt-1 block min-h-12 w-full rounded border p-2" @change="eventId=''; refreshEntries()"><option v-for="[id,name] in competitions" :key="id" :value="id">{{name}}</option></select>
