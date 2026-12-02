@@ -168,7 +168,7 @@ onBeforeUnmount(() => { clearInterval(ticker); window.removeEventListener('onlin
  <div class="min-h-screen bg-slate-100 text-slate-900">
   <header class="bg-slate-900 text-white">
    <div class="mx-auto flex max-w-2xl items-center justify-between gap-4 px-4 py-4">
-    <img src="/logo.png" alt="School Sports Tracker" class="h-12 w-28 shrink-0 rounded-md bg-white object-contain px-2 py-1 sm:h-14 sm:w-36">
+    <img src="/logo.png" alt="School Sports Tracker" class="h-12 w-28 shrink-0 object-contain sm:h-14 sm:w-36">
     <div class="flex items-center gap-4">
      <NuxtLink v-if="admin" to="/school/race-day" class="underline">Event Day</NuxtLink>
      <button type="button" class="min-h-11 underline" :disabled="running || busy" @click="signOut">Sign out</button>
