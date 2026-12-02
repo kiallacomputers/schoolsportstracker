@@ -113,17 +113,23 @@ async function load(){
   const [d,r,c]=await Promise.all([
    db.from('event_definitions').select('id,name,measurement,sports(name)').order('name'),
    db.from('school_records').select('*').eq('school_id',schoolId.value),
-   db.from('competition_events').select('id,event_definition_id,age_group,division,competitions!inner(organiser_school_id,competition_type),event_rounds(id,event_results(id,status,published_at,performance_value,entry_id,event_entries(team_name,entry_participants(student_id,students(given_name,family_name)))))').eq('competitions.organiser_school_id',schoolId.value)
+   db.from('competition_events').select('id,event_definition_id,age_group,division,scheduled_on,competitions!inner(organiser_school_id,competition_type,starts_on),event_rounds(id,event_results(id,status,published_at,performance_value,entry_id,event_entries(team_name,entry_participants(student_id,students(given_name,family_name)))))').eq('competitions.organiser_school_id',schoolId.value)
   ])
   for(const q of [d,r,c])if(q.error)throw q.error
   definitions.value=d.data||[];records.value=r.data||[];schoolEvents.value=c.data||[]
-  candidates.value=(c.data||[]).flatMap((e:any)=>(e.event_rounds||[]).flatMap((round:any)=>(round.event_results||[]).map((result:any)=>({...result,event_definition_id:e.event_definition_id,age_group:e.age_group||'',division:e.division||'',competition_type:e.competitions?.competition_type,holder_name:result.event_entries?.team_name||(result.event_entries?.entry_participants||[]).map((p:any)=>[p.students?.given_name,p.students?.family_name].filter(Boolean).join(' ')).join(', ')||'Unknown student'}))))
+  candidates.value=(c.data||[]).flatMap((e:any)=>(e.event_rounds||[]).flatMap((round:any)=>(round.event_results||[]).map((result:any)=>({...result,event_definition_id:e.event_definition_id,age_group:e.age_group||'',division:e.division||'',competition_type:e.competitions?.competition_type,achieved_on:e.scheduled_on||e.competitions?.starts_on,holder_name:result.event_entries?.team_name||(result.event_entries?.entry_participants||[]).map((p:any)=>[p.students?.given_name,p.students?.family_name].filter(Boolean).join(' ')).join(', ')||'Unknown student'}))))
   if(!availableDefinitions.value.some(d=>d.id===selectedDefinition.value))selectedDefinition.value=availableDefinitions.value[0]?.id||''
   selectFirstAge()
   resetForm()
  }catch(e:any){error.value=e.message||'Unable to load school records'}finally{busy.value=false}
 }
-function reviewCandidate(r:any){holder.value=r.holder_name;value.value=String(r.performance_value);achieved.value=new Date().toISOString().slice(0,10);confirm.value=true}
+function reviewCandidate(r:any){
+ error.value=''
+ holder.value=r.holder_name
+ value.value=timeBased.value?formatTime(Number(r.performance_value)):String(r.performance_value)
+ achieved.value=r.achieved_on||''
+ confirm.value=true
+}
 async function save(){
  if(busy.value||!schoolId.value||!selectedDefinition.value)return
  busy.value=true;error.value='';notice.value=''
@@ -144,7 +150,7 @@ watch([selectedDefinition,ageGroup,division,recordScope],resetForm)
 <template>
 <div class="space-y-6">
  <UiPageHeader title="School Records"/>
- <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-red-700">{{error}}</p>
+ <p v-if="error&&!confirm" role="alert" class="rounded-lg bg-red-50 p-3 text-red-700">{{error}}</p>
  <p v-if="notice" role="status" class="text-green-600">{{notice}}</p>
  <div v-if="recordGroups.length" class="space-y-8">
   <section v-for="group in recordGroups" :key="group.sport" class="space-y-3">
@@ -193,7 +199,7 @@ watch([selectedDefinition,ageGroup,division,recordScope],resetForm)
   <p class="mb-3 text-sm font-semibold text-blue-600">{{selectedRecordContext}}</p>
   <p v-if="current"><strong>{{current.holder_name}}</strong> · {{format(Number(current.performance_value))}}{{current.achieved_on?' · '+current.achieved_on:''}}</p>
   <p v-else class="text-sm text-[var(--muted)]">No record is saved for this event, age group and division.</p>
-  <button type="button" :disabled="!selectedDefinition||!ageGroup||!division" class="mt-4 rounded-lg border border-[var(--border)] px-4 py-2 font-semibold disabled:opacity-40" @click="resetForm();confirm=true">{{current?'Edit verified record':'Enter historical record'}}</button>
+  <button type="button" :disabled="!selectedDefinition||!ageGroup||!division" class="mt-4 rounded-lg border border-[var(--border)] px-4 py-2 font-semibold disabled:opacity-40" @click="error='';resetForm();confirm=true">{{current?'Edit verified record':'Enter historical record'}}</button>
  </UiPanel>
  <UiPanel>
   <h2 class="mb-3 text-xl font-bold">Record comparisons</h2>
@@ -208,7 +214,8 @@ watch([selectedDefinition,ageGroup,division,recordScope],resetForm)
   <label class="block text-sm font-semibold">Record holder<input v-model="holder" class="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3"/></label>
   <label class="block text-sm font-semibold">{{timeBased?'Record time (M:SS:HH)':'Performance ('+definition?.measurement+')'}}<input v-model="value" :type="timeBased?'text':'number'" :placeholder="timeBased?'0:14:80':''" :min="timeBased?undefined:1" :step="timeBased?undefined:1" class="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3"/></label>
   <label class="block text-sm font-semibold">Date achieved<input v-model="achieved" type="date" class="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3"/></label>
-  <div class="flex justify-end gap-3"><button type="button" class="rounded-lg border border-[var(--border)] px-4 py-2" @click="confirm=false">Cancel</button><button type="button" :disabled="busy" class="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white disabled:opacity-50" @click="save">Confirm & save</button></div>
+  <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-sm text-red-700">{{error}}</p>
+  <div class="flex justify-end gap-3"><button type="button" class="rounded-lg border border-[var(--border)] px-4 py-2" @click="confirm=false">Cancel</button><button type="button" :disabled="busy" class="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white disabled:opacity-50" @click="save">{{busy?"Saving…":"Confirm & save"}}</button></div>
  </section></div>
 </div>
 </template>
