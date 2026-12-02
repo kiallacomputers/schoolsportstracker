@@ -14,7 +14,7 @@ export function emailConfig() {
   return {sender, mailbox, name:process.env.MAIL_SENDER_NAME?.trim() || 'School Sports Tracker'}
 }
 
-export async function sendGraphMail(input: {to:string;subject:string;text:string;replyTo?:string}) {
+export async function sendGraphMail(input: {to:string;subject:string;text:string;replyTo?:string;attachment?:{name:string;contentType:string;contentBytes:string}}) {
   const {sender,mailbox,name} = emailConfig()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.to)) throw createError({statusCode:400,statusMessage:'Invalid recipient address'})
   const tenant = required('MICROSOFT_TENANT_ID')
@@ -33,6 +33,7 @@ export async function sendGraphMail(input: {to:string;subject:string;text:string
     toRecipients:[{emailAddress:{address:input.to}}],
     from:{emailAddress:{address:sender,name}}
   }
+  if (input.attachment) message.attachments=[{'@odata.type':'#microsoft.graph.fileAttachment',...input.attachment}]
   if (input.replyTo) message.replyTo=[{emailAddress:{address:input.replyTo}}]
   const response = await fetch(`https://graph.microsoft.com/v1.0/users/${encodeURIComponent(mailbox)}/sendMail`,{
     method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},

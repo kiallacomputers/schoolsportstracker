@@ -120,6 +120,7 @@ watch([schoolId,()=>route.query.competition],loadCompetitions,{immediate:true})
    <label class="text-sm font-semibold">Round<select v-model="roundId" :disabled="!eventId" class="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3" @change="loadResults"><option value="">Select round</option><option v-for="r in rounds" :key="r.id" :value="r.id">{{r.name}}</option></select></label>
   </div>
  </UiPanel>
+ <CompetitionRecordCertificates v-if="competitionId&&['school_admin','platform_admin'].includes(schoolRole)" :key="competitionId" :competition="competitionId"/>
  <div v-if="competitionId" class="grid gap-6 lg:grid-cols-2">
   <UiPanel>
    <h2 class="mb-3 text-xl font-bold">Published results</h2>
