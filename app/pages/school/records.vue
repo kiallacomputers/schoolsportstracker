@@ -21,7 +21,28 @@ const selectedRecordContext=computed(()=>[definition.value?.name,ageGroup.value|
 const recordDefinitions=computed(()=>new Map(definitions.value.map(d=>[d.id,d])))
 const recordName=(id:string)=>recordDefinitions.value.get(id)?.name||'Unknown event'
 const achievedDate=new Intl.DateTimeFormat('en-AU',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})
-const orderedRecords=computed(()=>[...records.value].sort((a,b)=>recordName(a.event_definition_id).localeCompare(recordName(b.event_definition_id))||String(a.age_group).localeCompare(String(b.age_group))||String(a.division).localeCompare(String(b.division))))
+const sportOrder=['Athletics','Swimming','Cross Country']
+const recordOrder=new Intl.Collator('en-AU',{numeric:true})
+const eventOrder=(name:string)=>/^\d+\s*[×x]/i.test(name)?1:/^\d/.test(name)?0:2
+const recordGroups=computed(()=>{
+ const groups=new Map<string,typeof records.value>()
+ for(const record of records.value){
+  const sport=recordDefinitions.value.get(record.event_definition_id)?.sports?.name||'Other'
+  const group=groups.get(sport)||[]
+  group.push(record)
+  groups.set(sport,group)
+ }
+ const sportRank=(sport:string)=>sportOrder.includes(sport)?sportOrder.indexOf(sport):sportOrder.length
+ return [...groups].sort(([a],[b])=>sportRank(a)-sportRank(b)||recordOrder.compare(a,b)).map(([sport,items])=>({
+  sport,
+  items:items.sort((a,b)=>{
+   const first=recordName(a.event_definition_id),second=recordName(b.event_definition_id)
+   return eventOrder(first)-eventOrder(second)||recordOrder.compare(first,second)
+    ||recordOrder.compare(a.age_group||'',b.age_group||'')||recordOrder.compare(a.division||'',b.division||'')
+    ||recordOrder.compare(b.record_scope,a.record_scope)
+  })
+ }))
+})
 const current=computed(()=>records.value.find(r=>r.event_definition_id===selectedDefinition.value&&r.age_group===ageGroup.value&&r.division===division.value&&r.record_scope===recordScope.value))
 const timeBased=computed(()=>definition.value?.measurement?.startsWith('time'))
 const formatTime=(ms:number)=>{const h=Math.round(ms/10);return Math.floor(h/6000)+':'+String(Math.floor(h%6000/100)).padStart(2,'0')+':'+String(h%100).padStart(2,'0')}
@@ -90,7 +111,7 @@ async function load(){
  busy.value=true;error.value=''
  try{
   const [d,r,c]=await Promise.all([
-   db.from('event_definitions').select('id,name,measurement').order('name'),
+   db.from('event_definitions').select('id,name,measurement,sports(name)').order('name'),
    db.from('school_records').select('*').eq('school_id',schoolId.value),
    db.from('competition_events').select('id,event_definition_id,age_group,division,competitions!inner(organiser_school_id,competition_type),event_rounds(id,event_results(id,status,published_at,performance_value,entry_id,event_entries(team_name,entry_participants(student_id,students(given_name,family_name)))))').eq('competitions.organiser_school_id',schoolId.value)
   ])
@@ -125,17 +146,22 @@ watch([selectedDefinition,ageGroup,division,recordScope],resetForm)
  <UiPageHeader title="School Records"/>
  <p v-if="error" role="alert" class="rounded-lg bg-red-50 p-3 text-red-700">{{error}}</p>
  <p v-if="notice" role="status" class="text-green-600">{{notice}}</p>
- <div v-if="orderedRecords.length" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-  <article v-for="record in orderedRecords" :key="record.id" class="flex flex-col gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
-   <div>
-    <h2 class="text-lg font-bold">{{recordName(record.event_definition_id)}}</h2>
-    <p class="text-sm text-[var(--muted)]">{{[record.age_group,record.division,record.record_scope==='ISR'?'Inter-school':''].filter(Boolean).join(' · ')}}</p>
+ <div v-if="recordGroups.length" class="space-y-8">
+  <section v-for="group in recordGroups" :key="group.sport" class="space-y-3">
+   <h2 class="text-xl font-bold">{{group.sport}}</h2>
+   <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+    <article v-for="record in group.items" :key="record.id" class="flex flex-col gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5">
+     <div>
+      <h3 class="text-lg font-bold">{{recordName(record.event_definition_id)}}</h3>
+      <p class="text-sm text-[var(--muted)]">{{[record.age_group,record.division,record.record_scope==='ISR'?'Inter-school':''].filter(Boolean).join(' · ')}}</p>
+     </div>
+     <p class="break-words font-medium">{{record.holder_name}}</p>
+     <p class="text-2xl font-bold tabular-nums">{{format(Number(record.performance_value),recordDefinitions.get(record.event_definition_id)?.measurement||'')}}</p>
+     <time v-if="record.achieved_on" :datetime="record.achieved_on" class="text-sm text-[var(--muted)]">{{achievedDate.format(new Date(record.achieved_on+'T00:00:00Z'))}}</time>
+     <p v-else class="text-sm text-[var(--muted)]">Date unavailable</p>
+    </article>
    </div>
-   <p class="break-words font-medium">{{record.holder_name}}</p>
-   <p class="text-2xl font-bold tabular-nums">{{format(Number(record.performance_value),recordDefinitions.get(record.event_definition_id)?.measurement||'')}}</p>
-   <time v-if="record.achieved_on" :datetime="record.achieved_on" class="text-sm text-[var(--muted)]">{{achievedDate.format(new Date(record.achieved_on+'T00:00:00Z'))}}</time>
-   <p v-else class="text-sm text-[var(--muted)]">Date unavailable</p>
-  </article>
+  </section>
  </div>
  <p v-else-if="busy" role="status" class="text-sm text-[var(--muted)]">Loading records…</p>
  <p v-else-if="!error" class="text-sm text-[var(--muted)]">No school records yet.</p>
