@@ -20,7 +20,10 @@ function performance(record: RecordRecipient) {
  return String(value)
 }
 
-function certificatePdf(records: RecordRecipient[], signer: string, logo?: Buffer, primary = '#142a45', accent = '#ad8745'): Promise<Buffer> {
+async function certificatePdf(records: RecordRecipient[], signer: string, logo?: Buffer, primary = '#142a45', accent = '#ad8745'): Promise<Buffer> {
+ const trackerLogo=await useStorage('assets:server').getItemRaw<Buffer>('sportstracker-certificate-logo.png')
+ if (!trackerLogo) throw new Error('SportsTracker certificate logo is missing')
+ const footerLogo=Buffer.from(trackerLogo)
  return new Promise((resolve,reject) => {
   const pdf = new PDFDocument({size:'A4',layout:'landscape',margin:45,autoFirstPage:false,
    info:{Title:'SportsTracker Record Certificates'}})
@@ -68,7 +71,7 @@ function certificatePdf(records: RecordRecipient[], signer: string, logo?: Buffe
     pdf.lineWidth(0.8).strokeColor(ink).moveTo(width/2-135,508).lineTo(width/2+135,508).stroke()
     centred(signer,519,13,'Times-Italic')
    }
-   pdf.font('Helvetica-Bold').fontSize(9).fillColor(ink).text('SPORTSTRACKER',width-165,535,{width:119,align:'right'})
+   pdf.image(footerLogo,width-145,503,{fit:[96,47],align:'right',valign:'bottom'})
   }
   pdf.end()
  })
