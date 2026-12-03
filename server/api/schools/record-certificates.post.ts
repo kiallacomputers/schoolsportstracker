@@ -71,7 +71,7 @@ async function certificatePdf(records: RecordRecipient[], signer: string, logo?:
     pdf.lineWidth(0.8).strokeColor(ink).moveTo(width/2-135,508).lineTo(width/2+135,508).stroke()
     centred(signer,519,13,'Times-Italic')
    }
-   pdf.image(footerLogo,width-145,503,{fit:[96,47],align:'right',valign:'bottom'})
+   pdf.image(footerLogo,width-190,500,{fit:[150,50],align:'right',valign:'bottom'})
   }
   pdf.end()
  })
