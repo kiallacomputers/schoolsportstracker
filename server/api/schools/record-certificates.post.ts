@@ -1,11 +1,8 @@
-import { createError, getHeader, readBody, setResponseHeader } from 'h3'
+import { createError, getHeader, readBody, send, setResponseHeader } from 'h3'
+import PDFDocument from 'pdfkit'
 import { sendGraphMail } from '../../utils/graphMail'
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
-const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => ({
- '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;',
-}[char] || char))
-
 type RecordRecipient = {
  result_id: string; student_id: string; student_name: string; student_email: string | null
  school_name: string; competition_name: string; event_name: string; age_group: string | null
@@ -23,33 +20,70 @@ function performance(record: RecordRecipient) {
  return String(value)
 }
 
-function certificateBody(record: RecordRecipient, signer = '') {
- const heading = record.record_scope === 'ISR' ? 'Inter-school record' : 'School record'
- const event = [record.event_name,record.age_group,record.division].filter(Boolean).join(' · ')
- const date = record.achieved_on ? new Intl.DateTimeFormat('en-AU',{
-  day:'numeric',month:'long',year:'numeric',timeZone:'UTC',
- }).format(new Date(record.achieved_on + 'T00:00:00Z')) : ''
- return [
-  '<main><p>' + escapeHtml(record.school_name) + '</p><h1>Record Achievement Certificate</h1>',
-  '<p>Presented to</p><h2>' + escapeHtml(record.student_name) + '</h2>',
-  '<p>For setting a ' + heading.toLowerCase() + ' in</p><p>' + escapeHtml(event) + '</p>',
-  '<strong>' + escapeHtml(performance(record)) + '</strong><p>' + escapeHtml(record.competition_name) + '</p>',
-  date ? '<p>' + escapeHtml(date) + '</p>' : '',
-  signer ? '<div class="signature"><span>' + escapeHtml(signer) + '</span></div>' : '',
-  '</main>',
- ].join('')
+function certificatePdf(records: RecordRecipient[], signer: string, logo?: Buffer, primary = '#142a45', accent = '#ad8745'): Promise<Buffer> {
+ return new Promise((resolve,reject) => {
+  const pdf = new PDFDocument({size:'A4',layout:'landscape',margin:45,autoFirstPage:false,
+   info:{Title:'SportsTracker Record Certificates'}})
+  const chunks:Buffer[]=[]
+  pdf.on('data',chunk=>chunks.push(chunk))
+  pdf.on('end',()=>resolve(Buffer.concat(chunks)))
+  pdf.on('error',reject)
+  for (const record of records) {
+   pdf.addPage()
+   const {width,height}=pdf.page
+   const ink='#142a45'
+   pdf.lineWidth(0.8).strokeColor(primary).rect(25,25,width-50,height-50).stroke()
+   pdf.rect(25,25,width-50,110).fill(primary)
+   pdf.rect(25,135,width-50,5).fill(accent)
+   if (logo) pdf.image(logo,80,44,{fit:[86,72],align:'center',valign:'center'})
+   const textWidth=width-144
+   const centred=(text:string,top:number,size:number,font='Helvetica',maxHeight=38)=>{
+    pdf.font(font).fontSize(size)
+    let fittedSize=size
+    while(pdf.heightOfString(text,{width:textWidth})>maxHeight&&fittedSize>10){
+     fittedSize--
+     pdf.fontSize(fittedSize)
+    }
+    pdf.text(text,72,top,{width:textWidth,align:'center',height:maxHeight,ellipsis:true})
+   }
+   const channels=primary.slice(1).match(/.{2}/g)!.map(hex=>parseInt(hex,16)/255)
+   const luminance=channels.map(value=>value<=0.04045?value/12.92:((value+0.055)/1.055)**2.4)
+   const whiteText=0.2126*luminance[0]+0.7152*luminance[1]+0.0722*luminance[2]<0.179
+   pdf.fillColor(whiteText?'#ffffff':'#000000')
+   const bannerLeft=logo?180:72
+   pdf.font('Times-Bold').fontSize(24).text(record.school_name,bannerLeft,70,{
+    width:width-2*bannerLeft,align:'center',height:54,ellipsis:true,
+   })
+   pdf.fillColor(ink)
+   centred(record.record_scope==='ISR'?'Inter-school Record Certificate':'School Record Certificate',169,33,'Times-Italic',66)
+   centred('Presented to',235,12)
+   centred(record.student_name,259,43,'Times-Bold',75)
+   pdf.lineWidth(1).strokeColor(accent).moveTo(width/2-190,335).lineTo(width/2+190,335).stroke()
+   centred([record.age_group,record.division,record.event_name,performance(record)].filter(Boolean).join(' · '),356,20,'Times-Bold',52)
+   const achieved=record.achieved_on?new Intl.DateTimeFormat('en-AU',{
+    day:'numeric',month:'long',year:'numeric',timeZone:'UTC',
+   }).format(new Date(record.achieved_on+'T00:00:00Z')):''
+   centred([record.competition_name,achieved].filter(Boolean).join(' · '),416,15,'Helvetica',55)
+   if(signer){
+    pdf.lineWidth(0.8).strokeColor(ink).moveTo(width/2-135,508).lineTo(width/2+135,508).stroke()
+    centred(signer,519,13,'Times-Italic')
+   }
+   pdf.font('Helvetica-Bold').fontSize(9).fillColor(ink).text('SPORTSTRACKER',width-165,535,{width:119,align:'right'})
+  }
+  pdf.end()
+ })
 }
 
-function certificateDocument(records: RecordRecipient[], signer = '') {
- return '<!doctype html><html lang="en-AU"><meta charset="utf-8"><title>Record Achievement Certificates</title>'
-  + '<style>@page{size:A4 landscape;margin:16mm}body{font-family:Georgia,serif;color:#142a45;text-align:center;margin:0}main{border:6px double #84671c;padding:28px;max-width:900px;margin:16px auto;break-inside:avoid}h1{font-size:40px;margin:16px 0}h2{font-size:38px;margin:14px 0}strong{font-size:25px}.signature{margin:42px auto 0;border-top:1px solid #142a45;width:260px;padding-top:8px;overflow-wrap:anywhere}@media print{main{margin:0 auto}main+main{break-before:page}}</style><body>'
-  + records.map(record=>certificateBody(record,signer)).join('') + '</body></html>'
+async function demoLogo(records: RecordRecipient[]) {
+ if (records[0]?.school_name!=='Demo School') return undefined
+ const logo=await useStorage('assets:server').getItemRaw<Buffer>('demo-school-crest.png')
+ return logo ? Buffer.from(logo) : undefined
 }
 
 export default defineEventHandler(async event => {
  const authorization = getHeader(event,'authorization') || ''
  if (!/^Bearer\s+\S+$/i.test(authorization)) throw createError({statusCode:401,statusMessage:'Sign in required'})
- const body = await readBody<{ competition?:string; result?:string; student?:string; scope?:string; download?:boolean; signer?:string }>(event)
+ const body = await readBody<{ competition?:string; result?:string; student?:string; scope?:string; download?:boolean; signer?:string; logo?:string; primary?:string; accent?:string }>(event)
  const competition = body?.competition || ''
  if (!uuid.test(competition)) throw createError({statusCode:400,statusMessage:'Select a competition'})
  const sending = body.result !== undefined || body.student !== undefined || body.scope !== undefined
@@ -73,7 +107,24 @@ export default defineEventHandler(async event => {
  if (downloading) {
   if (!records.length) throw createError({statusCode:404,statusMessage:'No verified records to download'})
   setResponseHeader(event,'Cache-Control','private, no-store')
-  return {html:certificateDocument(records,signer)}
+  const validColour=(colour:unknown)=>typeof colour==='string'&&/^#[0-9a-f]{6}$/i.test(colour)
+  if((body.primary!==undefined&&!validColour(body.primary))||(body.accent!==undefined&&!validColour(body.accent))) {
+   throw createError({statusCode:400,statusMessage:'Choose valid certificate colours'})
+  }
+  const suppliedLogo=body.logo
+  if (suppliedLogo!==undefined && (typeof suppliedLogo!=='string'||suppliedLogo.length>700000||!/^[A-Za-z0-9+/]+={0,2}$/.test(suppliedLogo))) {
+   throw createError({statusCode:400,statusMessage:'Choose a PNG or JPEG logo under 500 KB'})
+  }
+  const logo=suppliedLogo?Buffer.from(suppliedLogo,'base64'):await demoLogo(records)
+  if (suppliedLogo&&logo&&!(logo.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))||
+   logo.subarray(0,3).equals(Buffer.from('ffd8ff','hex')))) {
+   throw createError({statusCode:400,statusMessage:'Choose a valid PNG or JPEG logo'})
+  }
+  const pdf=await certificatePdf(records,signer,logo,body.primary,body.accent).catch(()=>{
+   throw createError({statusCode:422,statusMessage:'Could not render the PDF. Check that the school logo is a valid PNG or JPEG.'})
+  })
+  setResponseHeader(event,'Content-Disposition','attachment; filename="SportsTracker Record Certificates.pdf"')
+  return send(event,pdf,'application/pdf')
  }
  if (!sending) return {
   records:records.map(({student_email,...record})=>({...record,can_email:Boolean(student_email),mark:performance(record)})),
@@ -81,13 +132,14 @@ export default defineEventHandler(async event => {
  const record = records.find(item=>item.result_id===body.result && item.student_id===body.student && item.record_scope===body.scope)
  if (!record) throw createError({statusCode:404,statusMessage:'The published record is no longer available'})
  if (!record.student_email) throw createError({statusCode:422,statusMessage:'This student has no email address'})
+ const pdf=await certificatePdf([record],'',await demoLogo([record]))
  await sendGraphMail({
   to:record.student_email,
   subject:'Your SportsTracker record certificate',
   text:'Congratulations, ' + record.student_name + '! Your record certificate for ' + record.event_name
-   + ' at ' + record.competition_name + ' is attached. Open the certificate in a browser to print or save it as PDF.',
-  attachment:{name:'SportsTracker Record Certificate.html',contentType:'text/html',
-   contentBytes:Buffer.from(certificateDocument([record]),'utf8').toString('base64')},
+   + ' at ' + record.competition_name + ' is attached.',
+  attachment:{name:'SportsTracker Record Certificate.pdf',contentType:'application/pdf',
+   contentBytes:pdf.toString('base64')},
  })
  return {accepted:true}
 })

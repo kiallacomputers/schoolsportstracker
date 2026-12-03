@@ -12,6 +12,9 @@ const loading=ref(true)
 const sending=ref(false)
 const confirming=ref(false)
 const signer=ref('')
+const schoolLogo=ref<File>()
+const primaryColour=ref('#142a45')
+const accentColour=ref('#ad8745')
 const downloading=ref(false)
 const downloadError=ref('')
 const error=ref('')
@@ -64,18 +67,31 @@ async function sendSelected(){
  }catch(failure:any){error.value=failure.message||'Could not send certificates'}
  finally{sending.value=false}
 }
+function selectLogo(event:Event){
+ schoolLogo.value=(event.target as HTMLInputElement).files?.[0]
+}
 async function downloadCertificates(){
  if(!signer.value.trim()||downloading.value||!records.value.length)return
  downloading.value=true
  downloadError.value=''
  try{
-  const response=await $fetch<{html:string}>('/api/schools/record-certificates',{
-   method:'POST',headers:await headers(),body:{competition:props.competition,download:true,signer:signer.value},
+  let logo:string|undefined
+  if(schoolLogo.value){
+   if(schoolLogo.value.size>500*1024)throw new Error('Choose a logo under 500 KB')
+   const reader=new FileReader()
+   logo=await new Promise<string>((resolve,reject)=>{
+    reader.onload=()=>resolve(String(reader.result).split(',')[1]||'')
+    reader.onerror=()=>reject(new Error('Could not read the school logo'))
+    reader.readAsDataURL(schoolLogo.value!)
+   })
+  }
+  const pdf=await $fetch<Blob>('/api/schools/record-certificates',{
+   method:'POST',headers:await headers(),responseType:'blob',body:{competition:props.competition,download:true,signer:signer.value,logo,primary:primaryColour.value,accent:accentColour.value},
   })
-  const url=URL.createObjectURL(new Blob([response.html],{type:'text/html;charset=utf-8'}))
+  const url=URL.createObjectURL(pdf)
   const link=document.createElement('a')
   link.href=url
-  link.download='SportsTracker Record Certificates.html'
+  link.download='SportsTracker Record Certificates.pdf'
   document.body.appendChild(link)
   link.click()
   link.remove()
@@ -108,7 +124,14 @@ onMounted(loadRecords)
     <label class="block text-sm font-semibold">Certificate signer
      <input v-model.trim="signer" type="text" maxlength="100" required class="mt-1 block w-full max-w-sm rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
     </label>
-    <p class="text-sm text-[var(--muted)]">Download all certificates for this competition in one file. Open it in a browser to print one certificate per page.</p>
+    <label class="block text-sm font-semibold">School logo (optional)
+     <input type="file" accept="image/png,image/jpeg" class="mt-1 block w-full text-sm" @change="selectLogo">
+    </label>
+    <div class="flex flex-wrap gap-4">
+     <label class="flex items-center gap-2 text-sm font-semibold">Banner colour <input v-model="primaryColour" type="color"></label>
+     <label class="flex items-center gap-2 text-sm font-semibold">Accent colour <input v-model="accentColour" type="color"></label>
+    </div>
+    <p class="text-sm text-[var(--muted)]">Download one PDF with a page for each certificate.</p>
     <p v-if="downloadError" role="alert" class="text-sm text-red-600">{{downloadError}}</p>
     <button type="submit" :disabled="downloading||!signer.trim()" class="rounded-lg border border-[var(--border)] px-4 py-2 font-semibold disabled:opacity-50">
      {{downloading?'Preparing certificates…':'Download all certificates'}}

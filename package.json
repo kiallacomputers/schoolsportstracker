@@ -9,6 +9,7 @@
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
+    "pdfkit": "^0.17.2",
     "nuxt": "^4.2.0",
     "vue": "^3.5.0",
     "vue-router": "^4.5.0",
