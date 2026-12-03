@@ -11,6 +11,9 @@ const accepted=ref<string[]>([])
 const loading=ref(true)
 const sending=ref(false)
 const confirming=ref(false)
+const signer=ref('')
+const downloading=ref(false)
+const downloadError=ref('')
 const error=ref('')
 const notice=ref('')
 const key=(record:Recipient)=>[record.result_id,record.student_id,record.record_scope].join(':')
@@ -61,6 +64,25 @@ async function sendSelected(){
  }catch(failure:any){error.value=failure.message||'Could not send certificates'}
  finally{sending.value=false}
 }
+async function downloadCertificates(){
+ if(!signer.value.trim()||downloading.value||!records.value.length)return
+ downloading.value=true
+ downloadError.value=''
+ try{
+  const response=await $fetch<{html:string}>('/api/schools/record-certificates',{
+   method:'POST',headers:await headers(),body:{competition:props.competition,download:true,signer:signer.value},
+  })
+  const url=URL.createObjectURL(new Blob([response.html],{type:'text/html;charset=utf-8'}))
+  const link=document.createElement('a')
+  link.href=url
+  link.download='SportsTracker Record Certificates.html'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(()=>URL.revokeObjectURL(url),1000)
+ }catch(failure:any){downloadError.value=failure?.data?.statusMessage||failure.message||'Could not download certificates'}
+ finally{downloading.value=false}
+}
 onMounted(loadRecords)
 </script>
 
@@ -82,6 +104,16 @@ onMounted(loadRecords)
      <span v-else-if="accepted.includes(key(record))" class="block text-sm text-green-600">Accepted for sending</span>
     </span>
    </label>
+   <form class="space-y-3 rounded-lg border border-[var(--border)] p-3" @submit.prevent="downloadCertificates">
+    <label class="block text-sm font-semibold">Certificate signer
+     <input v-model.trim="signer" type="text" maxlength="100" required class="mt-1 block w-full max-w-sm rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2">
+    </label>
+    <p class="text-sm text-[var(--muted)]">Download all certificates for this competition in one file. Open it in a browser to print one certificate per page.</p>
+    <p v-if="downloadError" role="alert" class="text-sm text-red-600">{{downloadError}}</p>
+    <button type="submit" :disabled="downloading||!signer.trim()" class="rounded-lg border border-[var(--border)] px-4 py-2 font-semibold disabled:opacity-50">
+     {{downloading?'Preparing certificates…':'Download all certificates'}}
+    </button>
+   </form>
    <div v-if="confirming" class="space-y-3 rounded-lg border border-[var(--border)] p-3">
     <p>Email {{chosen.length}} {{chosen.length===1?'certificate':'certificates'}} to the selected students?</p>
     <div class="flex flex-wrap gap-3">
