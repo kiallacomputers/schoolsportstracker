@@ -502,6 +502,47 @@ const form=reactive({name:'',sport_id:'',school_year:new Date().getFullYear(),st
 const visible=computed(()=>competitions.value.filter(c=>(statusFilter.value==='all'||c.status===statusFilter.value)&&[c.name,c.school_year,sportName(c.sport_id)].join(' ').toLowerCase().includes(search.value.toLowerCase())))
 const canCreate=computed(()=>!!schoolId.value&&has('competitions.create'))
 const canEdit=(c:Competition)=>c.competition_type==='intra_school'&&c.organiser_school_id===schoolId.value&&has('competitions.manage')
+const copySource=ref<Competition|null>(null)
+const copyForm=reactive({name:'',year:0,date:''})
+const copyBusy=ref(false),copyError=ref('')
+function beginCompetitionCopy(source:Competition){
+ if(!canCreate.value||!canEdit(source))return
+ const year=Math.min(2100,Math.max(source.school_year+1,new Date().getFullYear()))
+ const suffix=' '+year
+ copySource.value=source
+ copyForm.name=source.name.slice(0,180-suffix.length)+suffix
+ copyForm.year=year
+ copyForm.date=''
+ copyError.value=''
+}
+async function copyCompetition(){
+ const source=copySource.value
+ const school=schoolId.value
+ if(!source||!canCreate.value||!canEdit(source)||copyBusy.value)return
+ copyError.value=''
+ const name=copyForm.name.trim()
+ if(name.length<3||name.length>180||!Number.isInteger(copyForm.year)||copyForm.year<2000||copyForm.year>2100){
+  copyError.value='Enter a name of 3 to 180 characters and a valid school year.'
+  return
+ }
+ copyBusy.value=true
+ try{
+  const {data:id,error}=await db.rpc('copy_school_competition',{
+   p_school_id:school,p_source_id:source.id,p_name:name,p_school_year:copyForm.year,p_starts_on:copyForm.date||null,
+  })
+  if(error)throw error
+  if(school!==schoolId.value||copySource.value?.id!==source.id)return
+  copySource.value=null
+  overviewTarget.value=null
+  notice.value='Draft created from '+source.name+'.'
+  await load()
+  if(school!==schoolId.value)return
+  const draft=competitions.value.find(item=>item.id===id)
+  if(draft)void openOverview(draft)
+ }catch(e:any){
+  if(copySource.value?.id===source.id)copyError.value=e.message||'Unable to create the draft.'
+ }finally{copyBusy.value=false}
+}
 function sportName(id:string|null){return sports.value.find(s=>s.id===id)?.name||'Not specified'}
 const wizardStep=ref(1),wizardEvents=ref<EventDefinition[]>([]),wizardIds=ref<string[]>([]),wizardGroups=ref<string[]>([]),wizardDivisions=ref(['Boys','Girls']),wizardFormat=ref('house'),wizardGrouping=ref('age'),wizardVenue=ref(''),wizardError=ref(''),wizardLoading=ref(false)
 const wizardSearch=ref('')
@@ -605,7 +646,7 @@ async function save(){
  }catch(e:any){error.value=e.message||'Unable to save competition'}
  finally{busy.value=false}
 }
-watch(schoolId,()=>{overviewRequest++;overviewTarget.value=null;confirmSave.value=false;dialog.value=false;void load()},{immediate:true})
+watch(schoolId,()=>{overviewRequest++;overviewTarget.value=null;copySource.value=null;confirmSave.value=false;dialog.value=false;void load()},{immediate:true})
 </script>
 <template>
 <div class="space-y-6">
@@ -627,7 +668,7 @@ watch(schoolId,()=>{overviewRequest++;overviewTarget.value=null;confirmSave.valu
    <tbody><tr v-for="c in visible" :key="c.id" class="border-b border-[var(--border)]"><td class="py-4 font-semibold"><button type="button" class="text-left text-blue-600 hover:underline" @click="openOverview(c)">{{c.name}}</button></td><td class="p-3">{{sportName(c.sport_id)}}</td><td class="p-3">{{c.school_year}}</td><td class="p-3">{{c.starts_on||'Not scheduled'}}</td><td class="p-3 capitalize">{{c.status.replaceAll('_',' ')}}</td><td class="p-3"><div class="flex items-center gap-2"><button type="button" @click="registrationTarget=c" :aria-label="'Manage registrations for '+c.name" :title="'Manage registrations for '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></button><button :aria-label="'Manage events for '+c.name" :title="'Manage events for '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600" @click="openEvents(c)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h1M3 12h1M3 18h1"/></svg></button><button :aria-label="'Scoring settings for '+c.name" :title="'Scoring settings for '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600" @click="openScoring(c)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v6a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/></svg></button><button v-if="platformAdmin&&c.status==='active'" type="button" :aria-label="'Return '+c.name+' to Registrations'" title="Return to Registrations (Platform Admin)" class="rounded-lg border border-[var(--border)] p-2 text-amber-600" @click="rollbackTarget=c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button><button v-if="canEdit(c)"  :aria-label="'Edit '+c.name" :title="'Edit '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600" @click="edit(c)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/></svg></button><span v-else class="text-xs text-[var(--muted)]">View only</span></div></td></tr></tbody>
   </table><p v-if="!visible.length" class="py-8 text-center text-sm text-[var(--muted)]">No matching competitions.</p></div>
  </UiPanel>
- <div v-if="overviewTarget&&!dialog" class="fixed inset-0 z-[45] grid place-items-center bg-black/70 p-4"><section role="dialog" aria-modal="true" aria-label="Competition dashboard" class="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-[var(--surface)] p-6 text-[var(--ink)] space-y-5"><header class="flex justify-between gap-3"><div><h2 class="text-2xl font-bold">{{overviewTarget.name}}</h2><p class="text-sm text-[var(--muted)]">{{sportName(overviewTarget.sport_id)}} · {{overviewTarget.school_year}} · {{overviewTarget.starts_on||'Date not set'}}</p><p class="capitalize font-semibold">{{overviewTarget.status}}</p></div><div class="flex gap-2 items-start"><button type="button" :disabled="overviewLoading" class="rounded-lg border p-2" @click="openOverview(overviewTarget)">Refresh</button><button type="button" aria-label="Close dashboard" class="rounded-lg border p-2" @click="overviewTarget=null">✕</button></div></header><div class="flex flex-wrap gap-2"><button class="rounded-lg border px-3 py-2" @click="openEvents(overviewTarget);overviewTarget=null">Manage events</button><button class="rounded-lg border px-3 py-2" @click="registrationTarget=overviewTarget;overviewTarget=null">Registrations</button><button class="rounded-lg border px-3 py-2" @click="openScoring(overviewTarget);overviewTarget=null">Scoring settings</button><NuxtLink v-if="overviewTarget.status==='active'" :to="{path:'/school/race-day',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Event Day</NuxtLink><span v-else class="rounded-lg border px-3 py-2 opacity-50" title="Available when competition is active">Event Day</span><NuxtLink :to="{path:'/school/results',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Results</NuxtLink></div><p v-if="overviewLoading">Loading competition statistics…</p><p v-else-if="overviewError" role="alert" class="text-red-600">{{overviewError}}</p><template v-else><div class="grid grid-cols-2 gap-3 md:grid-cols-3"><div v-for="m in overviewMetrics" :key="m.label" class="rounded-xl border border-[var(--border)] p-4"><p class="text-sm text-[var(--muted)]">{{m.label}}</p><p class="text-3xl font-bold">{{m.value}}</p></div></div><section class="rounded-xl border border-[var(--border)] p-4 space-y-3">
+ <div v-if="overviewTarget&&!dialog" class="fixed inset-0 z-[45] grid place-items-center bg-black/70 p-4"><section role="dialog" aria-modal="true" aria-label="Competition dashboard" class="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-[var(--surface)] p-6 text-[var(--ink)] space-y-5"><header class="flex justify-between gap-3"><div><h2 class="text-2xl font-bold">{{overviewTarget.name}}</h2><p class="text-sm text-[var(--muted)]">{{sportName(overviewTarget.sport_id)}} · {{overviewTarget.school_year}} · {{overviewTarget.starts_on||'Date not set'}}</p><p class="capitalize font-semibold">{{overviewTarget.status}}</p></div><div class="flex gap-2 items-start"><button type="button" :disabled="overviewLoading" class="rounded-lg border p-2" @click="openOverview(overviewTarget)">Refresh</button><button type="button" aria-label="Close dashboard" class="rounded-lg border p-2" @click="overviewTarget=null">✕</button></div></header><div class="flex flex-wrap gap-2"><button class="rounded-lg border px-3 py-2" @click="openEvents(overviewTarget);overviewTarget=null">Manage events</button><button v-if="canCreate&&canEdit(overviewTarget)" type="button" class="rounded-lg border px-3 py-2" @click="beginCompetitionCopy(overviewTarget)">Create from this competition</button><button class="rounded-lg border px-3 py-2" @click="registrationTarget=overviewTarget;overviewTarget=null">Registrations</button><button class="rounded-lg border px-3 py-2" @click="openScoring(overviewTarget);overviewTarget=null">Scoring settings</button><NuxtLink v-if="overviewTarget.status==='active'" :to="{path:'/school/race-day',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Event Day</NuxtLink><span v-else class="rounded-lg border px-3 py-2 opacity-50" title="Available when competition is active">Event Day</span><NuxtLink :to="{path:'/school/results',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Results</NuxtLink></div><p v-if="overviewLoading">Loading competition statistics…</p><p v-else-if="overviewError" role="alert" class="text-red-600">{{overviewError}}</p><template v-else><div class="grid grid-cols-2 gap-3 md:grid-cols-3"><div v-for="m in overviewMetrics" :key="m.label" class="rounded-xl border border-[var(--border)] p-4"><p class="text-sm text-[var(--muted)]">{{m.label}}</p><p class="text-3xl font-bold">{{m.value}}</p></div></div><section class="rounded-xl border border-[var(--border)] p-4 space-y-3">
  <div class="flex flex-wrap items-center justify-between gap-3">
   <h3 class="font-bold">Event Day readiness</h3>
   <button v-if="canReviewScorers&&overviewRows.length" type="button" :disabled="packBusy" class="rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50" @click="downloadCompetitionPack()">{{packBusy?'Preparing PDF…':'Download Event Day pack (PDF)'}}</button>
@@ -669,6 +710,25 @@ watch(schoolId,()=>{overviewRequest++;overviewTarget.value=null;confirmSave.valu
   <NuxtLink :to="{path:'/school/results',query:{competition:overviewTarget.id}}" class="underline">Review placings, house points and records</NuxtLink>
  </div>
 </section><p v-if="overviewStandingError" role="alert" class="text-sm text-red-600">Standings: {{overviewStandingError}}</p><template v-else><div class="grid gap-4" :class="overviewFormat==='both'?'lg:grid-cols-2':''"><section v-if="overviewFormat!=='individual'" class="rounded-xl border border-[var(--border)] p-4"><h3 class="font-bold">House leaderboard</h3><p class="text-xs text-[var(--muted)] mb-3">Published points only</p><div v-for="h in overviewHouse" :key="h.id" class="flex items-center gap-3 border-b border-[var(--border)] py-3"><span class="w-6 text-sm">{{overviewHouse.findIndex(x=>x.points===h.points)+1}}</span><span class="h-3 w-3 rounded-full" :style="{backgroundColor:h.colour}"></span><span class="flex-1">{{h.name}}</span><strong>{{h.points}} pts</strong></div><p v-if="!overviewHouse.length" class="text-sm">No houses configured.</p></section><section v-if="overviewFormat!=='house'" class="rounded-xl border border-[var(--border)] p-4"><h3 class="font-bold">Individual championship standings</h3><p class="text-xs text-[var(--muted)] mb-3">Published individual final results only</p><p v-if="!overviewChampions.length" class="text-sm">No published individual standings yet.</p><div v-for="g in overviewChampions" :key="g.name" class="mb-3"><h4 class="font-semibold text-sm">{{g.name}}</h4><div v-for="p in g.rows.filter(x=>Number(x.rank)<=3)" :key="p.student_id" class="flex gap-3 py-1 text-sm"><span class="w-5">{{p.rank}}</span><span class="flex-1">{{p.student_name}}</span><strong>{{p.total_points}} pts</strong></div></div></section></div></template><h3 class="font-bold">Event timetable and registrations</h3><div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead><tr><th>Time</th><th>Event</th><th>Group</th><th>Venue</th><th>Entries</th></tr></thead><tbody><tr v-for="e in overviewRows" :key="e.id" class="border-b border-[var(--border)]"><td class="py-2">{{e.date}} {{e.time||'Unscheduled'}}</td><td>{{e.name}}</td><td>{{e.group}} {{e.division}}</td><td>{{e.venue||'—'}}</td><td>{{e.entries}}</td></tr></tbody></table><p v-if="!overviewRows.length">No configured events.</p></div></template></section></div>
+ <div v-if="copySource" class="fixed inset-0 z-[65] grid place-items-center bg-black/70 p-4">
+  <section role="dialog" aria-modal="true" aria-labelledby="copy-competition-title" class="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-[var(--surface)] p-6 shadow-xl">
+   <h2 id="copy-competition-title" class="text-xl font-bold">Create from this competition</h2>
+   <p class="mt-1 text-sm text-[var(--muted)]">{{copySource.name}}</p>
+   <form class="mt-4 space-y-4" @submit.prevent="copyCompetition">
+    <label class="block text-sm font-semibold">New competition name<input v-model="copyForm.name" type="text" required minlength="3" maxlength="180" class="mt-1 block w-full rounded-lg border border-[var(--border)] p-2"></label>
+    <div class="grid gap-3 sm:grid-cols-2">
+     <label class="text-sm font-semibold">School year<input v-model.number="copyForm.year" type="number" required min="2000" max="2100" class="mt-1 block w-full rounded-lg border border-[var(--border)] p-2"></label>
+     <label class="text-sm font-semibold">New start date (optional)<input v-model="copyForm.date" type="date" class="mt-1 block w-full rounded-lg border border-[var(--border)] p-2"></label>
+    </div>
+    <p class="text-sm text-[var(--muted)]">A start date shifts scheduled events to the corresponding competition day. Leave it blank to choose dates later. Set the new registration window in Registrations after creating the draft.</p>
+    <p v-if="copyError" role="alert" class="text-sm text-red-600">{{copyError}}</p>
+    <div class="flex justify-end gap-2">
+     <button type="button" :disabled="copyBusy" class="rounded-lg border px-3 py-2" @click="copySource=null">Cancel</button>
+     <button type="submit" :disabled="copyBusy" class="rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white disabled:opacity-60">{{copyBusy?'Creating…':'Create draft'}}</button>
+    </div>
+   </form>
+  </section>
+ </div>
  <div v-if="registrationTarget" class="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-3 sm:p-6" @click.self="registrationTarget=null">
   <section role="dialog" aria-modal="true" :aria-label="'Registrations for '+registrationTarget.name" class="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-[var(--surface)] text-[var(--ink)] shadow-2xl">
    <header class="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-5 py-4">
