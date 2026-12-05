@@ -15,10 +15,11 @@ watch(() => route.path, () => dialog.value?.close())
       type="button"
       aria-haspopup="dialog"
       :aria-label="'Help with ' + help.title"
-      class="min-h-11 rounded-lg border border-current px-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+      :title="'Help with ' + help.title"
+      class="grid h-11 w-11 place-items-center rounded-full border border-current text-base font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
       @click="dialog?.showModal()"
     >
-      Help
+      ?
     </button>
     <dialog
       ref="dialog"
