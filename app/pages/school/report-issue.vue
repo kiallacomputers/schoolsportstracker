@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 definePageMeta({ layout: 'workspace' })
 
 const db = useSupabaseClient()
@@ -29,21 +29,11 @@ async function submit() {
   error.value = ''
   notice.value = ''
   try {
-    const { data: { user } } = await db.auth.getUser()
-    if (!user) throw new Error('Please sign in again.')
-    if (schoolId.value !== targetSchool) return
-    const { error: failure } = await db.from('management_issues').insert({
-      school_id: targetSchool,
-      title: title.value.trim(),
-      description: description.value.trim(),
-      category: category.value,
-      priority: 'medium',
-      status: 'new',
-      area: 'School submission',
-      assigned_to: '',
-      resolution: '',
-      created_by: user.id,
-      updated_by: user.id,
+    const { error: failure } = await db.rpc('submit_school_issue', {
+      p_school_id: targetSchool,
+      p_title: title.value.trim(),
+      p_description: description.value.trim(),
+      p_category: category.value,
     })
     if (failure) throw failure
     if (schoolId.value !== targetSchool) return
