@@ -27,7 +27,7 @@ const rows = computed(() => props.rows.map(row => {
   const staffing = props.coverageChecked && row.entries > 0 && (row.scorers.length > 0 || row.staffClash) && !row.finalPublished
   const ready = props.stage === 'active' && row.entries > 0 && !row.finalPublished &&
     Boolean(row.date && row.time && row.venue) && row.assignedCoverage && !staffing && !pastEnd &&
-    row.unpublished === 0
+    row.unpublished === 0 && !row.results.startsWith('Final round is missing')
   return { ...row, pastEnd, staffing, ready }
 }))
 const filters = computed(() => [
@@ -80,7 +80,8 @@ const query = computed(() => ({ competition: props.competition, school: props.sc
         <p v-if="row.finalPublished" class="font-semibold">Final results published</p>
         <p v-else-if="row.pastEnd" class="font-semibold text-amber-700">Past scheduled end</p>
         <p v-else-if="row.ready" class="font-semibold">Scheduled and staffed</p>
-        <p v-if="row.staffing">{{ row.scorers.join(' · ') }}</p>
+        <p v-if="row.staffClash && !row.finalPublished">Overlapping scorer assignment</p>
+        <p v-if="row.staffing && row.scorers.length">{{ row.scorers.join(' · ') }}</p>
         <p v-if="row.results" class="text-[var(--muted)]">{{ row.results }}</p>
         <p v-else-if="!row.entries" class="text-[var(--muted)]">No entries</p>
       </li>
