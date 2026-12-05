@@ -46,7 +46,7 @@ export default defineEventHandler(async event => {
   return data
  }
 
- const [meet] = await rows('competitions', 'id,name,organiser_school_id,schools(name)', { id: 'eq.' + body.competition })
+ const [meet] = await rows('competitions', 'id,name,organiser_school_id,schools!competitions_organiser_school_id_fkey(name)', { id: 'eq.' + body.competition })
  if (!meet?.organiser_school_id) throw createError({ statusCode: 404, statusMessage: 'Competition unavailable' })
  const events = await rows('competition_events',
   'id,age_group,division,scheduled_on,starts_at,venue,schedule_order,event_definitions(name,measurement)',
