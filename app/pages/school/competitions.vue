@@ -712,7 +712,7 @@ watch(schoolId,()=>{overviewRequest++;overviewTarget.value=null;copySource.value
 </script>
 <template>
 <div class="space-y-6">
- <UiPageHeader title="Competitions" description="Create and manage your school's athletics, swimming and other sporting competitions.">
+ <UiPageHeader class="competition-banner min-h-32 rounded-xl px-5 py-5 text-white sm:px-7 [&>div>p]:text-slate-200" title="Competitions" description="Create and manage your school's athletics, swimming and other sporting competitions.">
   <template #actions><button v-if="canCreate" aria-label="New competition" title="New competition" class="rounded-xl bg-blue-600 p-3 text-white hover:bg-blue-700" @click="reset"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button> <div v-if="rollbackTarget" class="fixed inset-0 z-[70] grid place-items-center bg-black/70 p-4"><section role="alertdialog" aria-modal="true" aria-label="Return competition to Registrations" class="w-full max-w-md rounded-2xl bg-[var(--surface)] p-6 text-[var(--ink)] shadow-xl"><h2 class="text-xl font-bold">Return to Registrations?</h2><p class="mt-3 text-sm">Return <strong>{{rollbackTarget.name}}</strong> from Active to Registrations? Event Day will become unavailable and registrations can be reviewed before reactivation.</p><p class="mt-2 text-sm text-amber-700">This is only allowed when no results have been entered. Existing event and round configuration is preserved.</p><div class="mt-5 flex justify-end gap-3"><button type="button" class="rounded-lg border border-[var(--border)] px-4 py-2" :disabled="rollbackBusy" @click="rollbackTarget=null">Cancel</button><button type="button" class="rounded-lg bg-amber-600 px-4 py-2 font-semibold text-white disabled:opacity-50" :disabled="rollbackBusy" @click="rollbackToRegistration">{{rollbackBusy?'Returning…':'Confirm return'}}</button></div></section></div>
 </template>
  </UiPageHeader>
@@ -936,3 +936,11 @@ watch(schoolId,()=>{overviewRequest++;overviewTarget.value=null;copySource.value
 
 </div>
 </template>
+<style scoped>
+.competition-banner {
+ background-color: #112744;
+ background-image: linear-gradient(90deg, rgba(8, 23, 45, .98), rgba(8, 23, 45, .84) 57%, rgba(8, 23, 45, .4)), url('/images/sports-embossed-header.webp');
+ background-position: center, center 30%;
+ background-size: cover;
+}
+</style>
