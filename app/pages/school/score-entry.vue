@@ -177,7 +177,10 @@ onBeforeUnmount(() => { clearInterval(ticker); window.removeEventListener('onlin
    </div>
   </header>
   <main class="mx-auto max-w-2xl space-y-4 px-4 py-6">
-   <h1 class="text-3xl font-bold">Score Entry</h1>
+   <div class="flex items-center justify-between gap-3">
+    <h1 class="text-3xl font-bold">Score Entry</h1>
+    <StaffHelpWindow />
+   </div>
    <label v-if="schoolOptions.length > 1" class="flex items-center gap-3 font-semibold">School
     <select v-model="schoolId" :disabled="busy || running" :class="inputClass" @change="refreshQueue">
      <option v-for="school in schoolOptions" :key="school.id" :value="school.id">{{ school.name }}</option>
