@@ -3,7 +3,7 @@ definePageMeta({layout:'workspace'})
 type Competition={id:string;name:string;sport_id:string|null;competition_type:string;management_mode:string;heat_entry_mode:string;organiser_school_id:string|null;school_year:number;starts_on:string|null;status:string}
 type Sport={id:string;name:string}
 const db=useSupabaseClient()
-const {schoolId,platformAdmin}=useSchool()
+const {schoolId,platformAdmin,schoolRole}=useSchool()
 const {has}=useSchoolPermissions()
 const competitions=ref<Competition[]>([])
 const sports=ref<Sport[]>([])
@@ -38,7 +38,11 @@ async function loadOverviewStandings(c:Competition,request:number){
  }catch(e:any){if(request===overviewRequest)overviewStandingError.value=e.message||'Unable to load standings'}
 }
 const overviewStats=ref({events:0,scheduled:0,entries:0,students:0,registeredEvents:0,rounds:0,published:0})
-const overviewRows=ref<{id:string;name:string;group:string;division:string;date:string;time:string;venue:string;entries:number}[]>([])
+const overviewRows=ref<{id:string;name:string;group:string;division:string;date:string;time:string;venue:string;entries:number;scorers:string[];results:string}[]>([])
+const overviewUnscheduled=computed(()=>overviewRows.value.filter(row=>!row.date||!row.time))
+const overviewScorerGaps=computed(()=>overviewRows.value.filter(row=>row.scorers.length))
+const overviewPendingResults=computed(()=>overviewRows.value.filter(row=>row.results))
+const canReviewScorers=computed(()=>['school_admin','platform_admin'].includes(schoolRole.value))
 let overviewRequest=0
 async function overviewPages(query:()=>any){
  const rows:any[]=[]
@@ -49,28 +53,96 @@ async function overviewPages(query:()=>any){
   if((data||[]).length<500)return rows
  }
 }
-async function openOverview(c:Competition){
+async function openOverview(c:Competition, reviewOnly=false){
  const request=++overviewRequest
  overviewTarget.value=c;overviewLoading.value=true;overviewError.value='';overviewRows.value=[];overviewStandingError.value='';overviewHouse.value=[];overviewIndividual.value=[]
  try{
   await loadOverviewStandings(c,request)
-  const ev=await overviewPages(()=>db.from('competition_events').select('id,age_group,division,scheduled_on,starts_at,venue,event_definitions(name)').eq('competition_id',c.id).order('id'))
-  const entries:any[]=[],rounds:any[]=[],participants:any[]=[],results:any[]=[]
+  const ev=await overviewPages(()=>db.from('competition_events').select('id,age_group,division,scheduled_on,starts_at,venue,event_definitions(name,measurement)').eq('competition_id',c.id).order('id'))
+  const entries:any[]=[],rounds:any[]=[],participants:any[]=[],results:any[]=[],finalists:any[]=[]
   for(let i=0;i<ev.length;i+=50){
    const ids=ev.slice(i,i+50).map(e=>e.id)
-   const [en,rd]=await Promise.all([overviewPages(()=>db.from('event_entries').select('id,competition_event_id').eq('school_id',c.organiser_school_id).in('competition_event_id',ids).order('id')),overviewPages(()=>db.from('event_rounds').select('id,competition_event_id').in('competition_event_id',ids).order('id'))])
-   entries.push(...en);rounds.push(...rd)
+   const [en,rd,fi]=await Promise.all([overviewPages(()=>db.from('event_entries').select('id,competition_event_id').eq('school_id',c.organiser_school_id).in('competition_event_id',ids).order('id')),overviewPages(()=>db.from('event_rounds').select('id,competition_event_id,name,round_order').in('competition_event_id',ids).order('id')),overviewPages(()=>db.from('race_finalists').select('competition_event_id,entry_id').in('competition_event_id',ids).order('competition_event_id').order('entry_id'))])
+   entries.push(...en);rounds.push(...rd);finalists.push(...fi)
   }
   for(let i=0;i<entries.length;i+=50){
    const ids=entries.slice(i,i+50).map(e=>e.id)
    participants.push(...await overviewPages(()=>db.from('entry_participants').select('entry_id,student_id').in('entry_id',ids).order('entry_id').order('student_id')))
-   results.push(...await overviewPages(()=>db.from('event_results').select('id').in('entry_id',ids).not('published_at','is',null).order('id')))
+   results.push(...await overviewPages(()=>db.from('event_results').select('id,round_id,entry_id,published_at,status,performance_value').in('entry_id',ids).order('id')))
   }
   if(request!==overviewRequest||overviewTarget.value?.id!==c.id)return
-  const counts=new Map<string,number>()
-  for(const e of entries)counts.set(e.competition_event_id,(counts.get(e.competition_event_id)||0)+1)
-  overviewStats.value={events:ev.length,scheduled:ev.filter(e=>e.scheduled_on&&e.starts_at).length,entries:entries.length,students:new Set(participants.map(p=>p.student_id)).size,registeredEvents:counts.size,rounds:rounds.length,published:results.length}
-  overviewRows.value=ev.map(e=>({id:e.id,name:e.event_definitions?.name||'Event',group:e.age_group||'Open',division:e.division||'Open',date:e.scheduled_on||'',time:e.starts_at?.slice(0,5)||'',venue:e.venue||'',entries:counts.get(e.id)||0})).sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||(a.time||'99:99').localeCompare(b.time||'99:99')||a.name.localeCompare(b.name))
+  const scorerGaps=new Map<string,string[]>()
+  if(!reviewOnly&&canReviewScorers.value&&['draft','registration','active'].includes(c.status)){
+   const supported=ev.filter(e=>['time_ms','duration_ms','distance_mm'].includes(e.event_definitions?.measurement))
+   for(let i=0;i<supported.length;i+=8){
+    if(request!==overviewRequest||overviewTarget.value?.id!==c.id)return
+    await Promise.all(supported.slice(i,i+8).map(async event=>{
+     try{
+      const {data:roster,error}=await db.rpc('scorer_roster',{p_school:c.organiser_school_id,p_event:event.id})
+      if(error)throw error
+      const eligible=new Set(roster.staff.map((person:{id:string})=>person.id))
+      const assigned=(round:string,lane:number)=>roster.assignments.some((assignment:{round:string;lane:number;user:string})=>
+       assignment.round===round&&assignment.lane===lane&&eligible.has(assignment.user))
+      if(!roster.lanes){
+       if(!assigned('',0))scorerGaps.set(event.id,['No field scorer assigned'])
+       return
+      }
+      const gaps:string[]=[]
+      const targets=['Final',...roster.heats.map((heat:number)=>'Heat '+heat)]
+      for(const target of targets){
+       const lanes=Array.from({length:roster.lanes},(_,index)=>index+1).filter(lane=>{
+        const override=roster.assignments.some((assignment:{round:string;lane:number})=>assignment.round===target&&assignment.lane===lane)
+        return !assigned(override?target:'',lane)
+       })
+       if(lanes.length)gaps.push(target+' · lanes '+lanes.join(', '))
+      }
+      if(gaps.length)scorerGaps.set(event.id,gaps)
+     }catch{
+      scorerGaps.set(event.id,['Scorer assignments could not be checked'])
+     }
+    }))
+   }
+  }
+  if(request!==overviewRequest||overviewTarget.value?.id!==c.id)return
+  function groupBy(rows:any[], key:string){
+   const grouped=new Map<string,any[]>()
+   for(const row of rows){
+    const group=grouped.get(row[key])
+    if(group)group.push(row)
+    else grouped.set(row[key],[row])
+   }
+   return grouped
+  }
+  const entryIdsByEvent=groupBy(entries,'competition_event_id')
+  const roundsByEvent=groupBy(rounds,'competition_event_id')
+  const resultsByRound=groupBy(results,'round_id')
+  const finalistsByEvent=groupBy(finalists,'competition_event_id')
+  overviewStats.value={events:ev.length,scheduled:ev.filter(e=>e.scheduled_on&&e.starts_at).length,entries:entries.length,students:new Set(participants.map(p=>p.student_id)).size,registeredEvents:entryIdsByEvent.size,rounds:rounds.length,published:results.filter(r=>r.published_at).length}
+  overviewRows.value=ev.map(e=>{
+   const eventEntries=entryIdsByEvent.get(e.id)??[]
+   const eventRounds=roundsByEvent.get(e.id)??[]
+   const final=eventRounds.find(r=>/^final$/i.test(r.name.trim()))
+   const eventFinalists=finalistsByEvent.get(e.id)??[]
+   let pending=''
+   if(eventEntries.length&&['active','completed'].includes(c.status)){
+    if(!final)pending='Final round is missing'
+    else if(eventRounds.some(r=>/^heats?$/i.test(r.name.trim()))&&!eventFinalists.length&&!(resultsByRound.get(final.id)??[]).some(r=>r.published_at))pending='Final qualifiers are missing'
+    else{
+     const expected=eventFinalists.length?eventFinalists.map(f=>f.entry_id):eventEntries.map(entry=>entry.id)
+     const saved=new Map((resultsByRound.get(final.id)??[]).map(r=>[r.entry_id,r]))
+     const missing=expected.filter(id=>{
+      const result=saved.get(id)
+      return !result||!result.status||(result.status==='valid'&&result.performance_value==null)
+     }).length
+     const unpublished=expected.filter(id=>{
+      const result=saved.get(id)
+      return result?.status&&(result.status!=='valid'||result.performance_value!=null)&&!result.published_at
+     }).length
+     pending=[missing&&missing+' missing',unpublished&&unpublished+' unpublished'].filter(Boolean).join(' · ')
+    }
+   }
+   return {id:e.id,name:e.event_definitions?.name||'Event',group:e.age_group||'Open',division:e.division||'Open',date:e.scheduled_on||'',time:e.starts_at?.slice(0,5)||'',venue:e.venue||'',entries:eventEntries.length,scorers:scorerGaps.get(e.id)??[],results:pending}
+  }).sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||(a.time||'99:99').localeCompare(b.time||'99:99')||a.name.localeCompare(b.name))
  }catch(e:any){if(request===overviewRequest)overviewError.value=e.message||'Unable to load competition overview'}finally{if(request===overviewRequest)overviewLoading.value=false}
 }
 const overviewMetrics=computed(()=>[{label:'Configured events',value:overviewStats.value.events},{label:'Registered students',value:overviewStats.value.students},{label:'Event entries',value:overviewStats.value.entries},{label:'Scheduled events',value:overviewStats.value.scheduled},{label:'Configured rounds',value:overviewStats.value.rounds},{label:'Published result rows',value:overviewStats.value.published}])
@@ -299,6 +371,13 @@ async function openEvents(c:Competition){
  }catch(e:any){error.value=e.message||'Unable to load events'}
  finally{eventLoading.value=false}
 }
+async function scheduleOverviewEvent(competition:Competition,eventId:string){
+ overviewTarget.value=null
+ await openEvents(competition)
+ if(eventCompetition.value?.id!==competition.id)return
+ const event=events.value.find(event=>event.id===eventId)
+ if(event&&canConfigureEvents.value)editEvent(event)
+}
 function cDefaultDate(){return eventCompetition.value?.starts_on||''}
 function newEvent(){eventSelected.value=null;Object.assign(eventForm,{event_definition_id:availableDefinitions.value[0]?.id||'',age_group:'',division:'',is_team:false,min_age:'',max_age:'',max_participants:'',scheduled_on:cDefaultDate(),starts_at:'',venue:'',schedule_order:String(events.value.length+1),duration_minutes:''});eventConfirm.value=false;eventDialog.value=true}
 function applyAgeGroup(){const g=ageGroups.value.find(g=>g.name===eventForm.age_group);eventForm.min_age=g?.min_age==null?'':String(g.min_age);eventForm.max_age=g?.max_age==null?'':String(g.max_age)}
@@ -454,9 +533,19 @@ async function rollbackToRegistration(){
  }catch(e:any){error.value=e.message||'Unable to return competition to registration'}
  finally{rollbackBusy.value=false}
 }
-function requestSave(){if(!busy.value)confirmSave.value=true}
+const completingCompetition=computed(()=>!!selected.value&&selected.value.status!=='completed'&&form.status==='completed')
+function requestSave(){
+ if(busy.value)return
+ confirmSave.value=true
+ if(completingCompetition.value&&selected.value)void openOverview(selected.value,true)
+}
+function cancelSave(){
+ if(completingCompetition.value)overviewTarget.value=null
+ confirmSave.value=false
+}
 async function save(){
  if(busy.value||!schoolId.value)return
+ if(completingCompetition.value&&(overviewLoading.value||overviewError.value||overviewTarget.value?.id!==selected.value?.id))return
  if(selected.value?!canEdit(selected.value):!canCreate.value)return
  busy.value=true;error.value='';notice.value=''
  try{
@@ -474,6 +563,7 @@ async function save(){
    if(e)throw e
    if(!data)throw new Error('Competition could not be created')
   }
+  if(completingCompetition.value)overviewTarget.value=null
   confirmSave.value=false
   dialog.value=false
   notice.value=selected.value?'Competition updated successfully':'Competition created as a draft'
@@ -481,7 +571,7 @@ async function save(){
  }catch(e:any){error.value=e.message||'Unable to save competition'}
  finally{busy.value=false}
 }
-watch(schoolId,()=>{confirmSave.value=false;dialog.value=false;void load()},{immediate:true})
+watch(schoolId,()=>{overviewRequest++;overviewTarget.value=null;confirmSave.value=false;dialog.value=false;void load()},{immediate:true})
 </script>
 <template>
 <div class="space-y-6">
@@ -503,7 +593,40 @@ watch(schoolId,()=>{confirmSave.value=false;dialog.value=false;void load()},{imm
    <tbody><tr v-for="c in visible" :key="c.id" class="border-b border-[var(--border)]"><td class="py-4 font-semibold"><button type="button" class="text-left text-blue-600 hover:underline" @click="openOverview(c)">{{c.name}}</button></td><td class="p-3">{{sportName(c.sport_id)}}</td><td class="p-3">{{c.school_year}}</td><td class="p-3">{{c.starts_on||'Not scheduled'}}</td><td class="p-3 capitalize">{{c.status.replaceAll('_',' ')}}</td><td class="p-3"><div class="flex items-center gap-2"><button type="button" @click="registrationTarget=c" :aria-label="'Manage registrations for '+c.name" :title="'Manage registrations for '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></button><button :aria-label="'Manage events for '+c.name" :title="'Manage events for '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600" @click="openEvents(c)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h1M3 12h1M3 18h1"/></svg></button><button :aria-label="'Scoring settings for '+c.name" :title="'Scoring settings for '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600" @click="openScoring(c)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v6a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/></svg></button><button v-if="platformAdmin&&c.status==='active'" type="button" :aria-label="'Return '+c.name+' to Registrations'" title="Return to Registrations (Platform Admin)" class="rounded-lg border border-[var(--border)] p-2 text-amber-600" @click="rollbackTarget=c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button><button v-if="canEdit(c)"  :aria-label="'Edit '+c.name" :title="'Edit '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600" @click="edit(c)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/></svg></button><span v-else class="text-xs text-[var(--muted)]">View only</span></div></td></tr></tbody>
   </table><p v-if="!visible.length" class="py-8 text-center text-sm text-[var(--muted)]">No matching competitions.</p></div>
  </UiPanel>
- <div v-if="overviewTarget" class="fixed inset-0 z-[45] grid place-items-center bg-black/70 p-4"><section role="dialog" aria-modal="true" aria-label="Competition dashboard" class="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-[var(--surface)] p-6 text-[var(--ink)] space-y-5"><header class="flex justify-between gap-3"><div><h2 class="text-2xl font-bold">{{overviewTarget.name}}</h2><p class="text-sm text-[var(--muted)]">{{sportName(overviewTarget.sport_id)}} · {{overviewTarget.school_year}} · {{overviewTarget.starts_on||'Date not set'}}</p><p class="capitalize font-semibold">{{overviewTarget.status}}</p></div><div class="flex gap-2 items-start"><button type="button" :disabled="overviewLoading" class="rounded-lg border p-2" @click="openOverview(overviewTarget)">Refresh</button><button type="button" aria-label="Close dashboard" class="rounded-lg border p-2" @click="overviewTarget=null">✕</button></div></header><div class="flex flex-wrap gap-2"><button class="rounded-lg border px-3 py-2" @click="openEvents(overviewTarget);overviewTarget=null">Manage events</button><button class="rounded-lg border px-3 py-2" @click="registrationTarget=overviewTarget;overviewTarget=null">Registrations</button><button class="rounded-lg border px-3 py-2" @click="openScoring(overviewTarget);overviewTarget=null">Scoring settings</button><NuxtLink v-if="overviewTarget.status==='active'" :to="{path:'/school/race-day',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Event Day</NuxtLink><span v-else class="rounded-lg border px-3 py-2 opacity-50" title="Available when competition is active">Event Day</span><NuxtLink :to="{path:'/school/results',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Results</NuxtLink></div><p v-if="overviewLoading">Loading competition statistics…</p><p v-else-if="overviewError" role="alert" class="text-red-600">{{overviewError}}</p><template v-else><div class="grid grid-cols-2 gap-3 md:grid-cols-3"><div v-for="m in overviewMetrics" :key="m.label" class="rounded-xl border border-[var(--border)] p-4"><p class="text-sm text-[var(--muted)]">{{m.label}}</p><p class="text-3xl font-bold">{{m.value}}</p></div></div><section class="rounded-xl border border-[var(--border)] p-4 space-y-2"><h3 class="font-bold">Preparation overview</h3><p>{{overviewStats.scheduled}} / {{overviewStats.events}} events have a date and start time</p><progress class="w-full" :value="overviewStats.scheduled" :max="overviewStats.events||1"></progress><p>{{overviewStats.registeredEvents}} / {{overviewStats.events}} events have entries</p><progress class="w-full" :value="overviewStats.registeredEvents" :max="overviewStats.events||1"></progress><p class="text-sm text-[var(--muted)]">These counts are planning indicators, not activation requirements.</p></section><p v-if="overviewStandingError" role="alert" class="text-sm text-red-600">Standings: {{overviewStandingError}}</p><template v-else><div class="grid gap-4" :class="overviewFormat==='both'?'lg:grid-cols-2':''"><section v-if="overviewFormat!=='individual'" class="rounded-xl border border-[var(--border)] p-4"><h3 class="font-bold">House leaderboard</h3><p class="text-xs text-[var(--muted)] mb-3">Published points only</p><div v-for="h in overviewHouse" :key="h.id" class="flex items-center gap-3 border-b border-[var(--border)] py-3"><span class="w-6 text-sm">{{overviewHouse.findIndex(x=>x.points===h.points)+1}}</span><span class="h-3 w-3 rounded-full" :style="{backgroundColor:h.colour}"></span><span class="flex-1">{{h.name}}</span><strong>{{h.points}} pts</strong></div><p v-if="!overviewHouse.length" class="text-sm">No houses configured.</p></section><section v-if="overviewFormat!=='house'" class="rounded-xl border border-[var(--border)] p-4"><h3 class="font-bold">Individual championship standings</h3><p class="text-xs text-[var(--muted)] mb-3">Published individual final results only</p><p v-if="!overviewChampions.length" class="text-sm">No published individual standings yet.</p><div v-for="g in overviewChampions" :key="g.name" class="mb-3"><h4 class="font-semibold text-sm">{{g.name}}</h4><div v-for="p in g.rows.filter(x=>Number(x.rank)<=3)" :key="p.student_id" class="flex gap-3 py-1 text-sm"><span class="w-5">{{p.rank}}</span><span class="flex-1">{{p.student_name}}</span><strong>{{p.total_points}} pts</strong></div></div></section></div></template><h3 class="font-bold">Event timetable and registrations</h3><div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead><tr><th>Time</th><th>Event</th><th>Group</th><th>Venue</th><th>Entries</th></tr></thead><tbody><tr v-for="e in overviewRows" :key="e.id" class="border-b border-[var(--border)]"><td class="py-2">{{e.date}} {{e.time||'Unscheduled'}}</td><td>{{e.name}}</td><td>{{e.group}} {{e.division}}</td><td>{{e.venue||'—'}}</td><td>{{e.entries}}</td></tr></tbody></table><p v-if="!overviewRows.length">No configured events.</p></div></template></section></div>
+ <div v-if="overviewTarget&&!dialog" class="fixed inset-0 z-[45] grid place-items-center bg-black/70 p-4"><section role="dialog" aria-modal="true" aria-label="Competition dashboard" class="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-[var(--surface)] p-6 text-[var(--ink)] space-y-5"><header class="flex justify-between gap-3"><div><h2 class="text-2xl font-bold">{{overviewTarget.name}}</h2><p class="text-sm text-[var(--muted)]">{{sportName(overviewTarget.sport_id)}} · {{overviewTarget.school_year}} · {{overviewTarget.starts_on||'Date not set'}}</p><p class="capitalize font-semibold">{{overviewTarget.status}}</p></div><div class="flex gap-2 items-start"><button type="button" :disabled="overviewLoading" class="rounded-lg border p-2" @click="openOverview(overviewTarget)">Refresh</button><button type="button" aria-label="Close dashboard" class="rounded-lg border p-2" @click="overviewTarget=null">✕</button></div></header><div class="flex flex-wrap gap-2"><button class="rounded-lg border px-3 py-2" @click="openEvents(overviewTarget);overviewTarget=null">Manage events</button><button class="rounded-lg border px-3 py-2" @click="registrationTarget=overviewTarget;overviewTarget=null">Registrations</button><button class="rounded-lg border px-3 py-2" @click="openScoring(overviewTarget);overviewTarget=null">Scoring settings</button><NuxtLink v-if="overviewTarget.status==='active'" :to="{path:'/school/race-day',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Event Day</NuxtLink><span v-else class="rounded-lg border px-3 py-2 opacity-50" title="Available when competition is active">Event Day</span><NuxtLink :to="{path:'/school/results',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Results</NuxtLink></div><p v-if="overviewLoading">Loading competition statistics…</p><p v-else-if="overviewError" role="alert" class="text-red-600">{{overviewError}}</p><template v-else><div class="grid grid-cols-2 gap-3 md:grid-cols-3"><div v-for="m in overviewMetrics" :key="m.label" class="rounded-xl border border-[var(--border)] p-4"><p class="text-sm text-[var(--muted)]">{{m.label}}</p><p class="text-3xl font-bold">{{m.value}}</p></div></div><section class="rounded-xl border border-[var(--border)] p-4 space-y-3">
+ <h3 class="font-bold">Event Day readiness</h3>
+ <p v-if="!overviewRows.length" class="text-sm">Add events to build the running order.</p>
+ <details v-else class="text-sm">
+  <summary class="cursor-pointer font-semibold">{{overviewUnscheduled.length}} events without a date or start time</summary>
+  <ul v-if="overviewUnscheduled.length" class="mt-2 space-y-1">
+   <li v-for="row in overviewUnscheduled" :key="row.id">
+    {{row.name}} · {{row.group}} · {{row.division}}
+    <button v-if="canEdit(overviewTarget)&&['draft','registration'].includes(overviewTarget.status)" type="button" class="ml-2 text-blue-600 underline" @click="scheduleOverviewEvent(overviewTarget,row.id)">Set date and time</button>
+   </li>
+  </ul>
+  <button v-if="overviewUnscheduled.length" type="button" class="mt-2 text-blue-600 underline" @click="openEvents(overviewTarget);overviewTarget=null">Manage event timetable</button>
+ </details>
+ <details v-if="canReviewScorers&&['draft','registration','active'].includes(overviewTarget.status)" class="text-sm">
+  <summary class="cursor-pointer font-semibold">{{overviewScorerGaps.length}} events with scorer coverage to review</summary>
+  <ul v-if="overviewScorerGaps.length" class="mt-2 space-y-2">
+   <li v-for="row in overviewScorerGaps" :key="row.id"><strong>{{row.name}} · {{row.group}} · {{row.division}}</strong><div>{{row.scorers.join(' • ')}}</div></li>
+  </ul>
+  <div class="mt-2">
+   <ScorerRoster :school="overviewTarget.organiser_school_id || schoolId" :events="overviewRows.map(row=>({id:row.id,label:[row.name,row.group,row.division].join(' · ')}))"/>
+  </div>
+ </details>
+</section>
+<section v-if="['active','completed'].includes(overviewTarget.status)" class="rounded-xl border border-[var(--border)] p-4 space-y-3">
+ <h3 class="font-bold">Results reconciliation</h3>
+ <p class="text-sm">{{overviewPendingResults.length ? overviewPendingResults.length+' events need final results reviewed.' : 'No outstanding finals for events with entries.'}}</p>
+ <ul v-if="overviewPendingResults.length" class="space-y-2 text-sm">
+  <li v-for="row in overviewPendingResults" :key="row.id"><strong>{{row.name}} · {{row.group}} · {{row.division}}</strong> — {{row.results}}</li>
+ </ul>
+ <div class="flex flex-wrap gap-3 text-sm text-blue-600">
+  <NuxtLink v-if="overviewTarget.status==='active'" :to="{path:'/school/race-day',query:{competition:overviewTarget.id}}" class="underline">Enter or publish results in Event Day</NuxtLink>
+  <NuxtLink :to="{path:'/school/results',query:{competition:overviewTarget.id}}" class="underline">Review placings, house points and records</NuxtLink>
+ </div>
+</section><p v-if="overviewStandingError" role="alert" class="text-sm text-red-600">Standings: {{overviewStandingError}}</p><template v-else><div class="grid gap-4" :class="overviewFormat==='both'?'lg:grid-cols-2':''"><section v-if="overviewFormat!=='individual'" class="rounded-xl border border-[var(--border)] p-4"><h3 class="font-bold">House leaderboard</h3><p class="text-xs text-[var(--muted)] mb-3">Published points only</p><div v-for="h in overviewHouse" :key="h.id" class="flex items-center gap-3 border-b border-[var(--border)] py-3"><span class="w-6 text-sm">{{overviewHouse.findIndex(x=>x.points===h.points)+1}}</span><span class="h-3 w-3 rounded-full" :style="{backgroundColor:h.colour}"></span><span class="flex-1">{{h.name}}</span><strong>{{h.points}} pts</strong></div><p v-if="!overviewHouse.length" class="text-sm">No houses configured.</p></section><section v-if="overviewFormat!=='house'" class="rounded-xl border border-[var(--border)] p-4"><h3 class="font-bold">Individual championship standings</h3><p class="text-xs text-[var(--muted)] mb-3">Published individual final results only</p><p v-if="!overviewChampions.length" class="text-sm">No published individual standings yet.</p><div v-for="g in overviewChampions" :key="g.name" class="mb-3"><h4 class="font-semibold text-sm">{{g.name}}</h4><div v-for="p in g.rows.filter(x=>Number(x.rank)<=3)" :key="p.student_id" class="flex gap-3 py-1 text-sm"><span class="w-5">{{p.rank}}</span><span class="flex-1">{{p.student_name}}</span><strong>{{p.total_points}} pts</strong></div></div></section></div></template><h3 class="font-bold">Event timetable and registrations</h3><div class="overflow-x-auto"><table class="w-full text-left text-sm"><thead><tr><th>Time</th><th>Event</th><th>Group</th><th>Venue</th><th>Entries</th></tr></thead><tbody><tr v-for="e in overviewRows" :key="e.id" class="border-b border-[var(--border)]"><td class="py-2">{{e.date}} {{e.time||'Unscheduled'}}</td><td>{{e.name}}</td><td>{{e.group}} {{e.division}}</td><td>{{e.venue||'—'}}</td><td>{{e.entries}}</td></tr></tbody></table><p v-if="!overviewRows.length">No configured events.</p></div></template></section></div>
  <div v-if="registrationTarget" class="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-3 sm:p-6" @click.self="registrationTarget=null">
   <section role="dialog" aria-modal="true" :aria-label="'Registrations for '+registrationTarget.name" class="flex max-h-[94vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-[var(--surface)] text-[var(--ink)] shadow-2xl">
    <header class="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-5 py-4">
@@ -548,10 +671,25 @@ watch(schoolId,()=>{confirmSave.value=false;dialog.value=false;void load()},{imm
 <p v-if="wizardError||error" class="text-sm text-red-600">{{wizardError||error}}</p><div class="sticky bottom-0 flex justify-end gap-3 border-t border-[var(--border)] bg-[var(--surface)] py-3"><button type="button" class="rounded-lg border px-4 py-2" @click="!selected&&wizardStep>1?wizardStep--:close()">{{!selected&&wizardStep>1?'Back':'Cancel'}}</button><button type="submit" :disabled="busy||wizardLoading||!sports.length" class="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">{{selected?'Save':wizardStep===2?'Create draft':'Choose events'}}</button></div></form>
  </section></div>
  <div v-if="confirmSave" class="fixed inset-0 z-[60] grid place-items-center bg-black/70 p-4">
-  <section role="alertdialog" aria-modal="true" aria-labelledby="competition-confirm-title" aria-describedby="competition-confirm-description" class="w-full max-w-md rounded-2xl bg-[var(--surface)] p-6 text-[var(--ink)] shadow-2xl">
-   <h3 id="competition-confirm-title" class="text-lg font-bold">{{selected?'Save competition changes?':'Create draft competition?'}}</h3>
+  <section role="alertdialog" aria-modal="true" aria-labelledby="competition-confirm-title" aria-describedby="competition-confirm-description" class="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-[var(--surface)] p-6 text-[var(--ink)] shadow-2xl">
+   <h3 id="competition-confirm-title" class="text-lg font-bold">{{completingCompetition?'Complete competition?':selected?'Save competition changes?':'Create draft competition?'}}</h3>
    <p id="competition-confirm-description" class="mt-3 text-sm">Are you sure you want to {{selected?'save changes to':'create'}} <strong>{{form.name.trim()}}</strong>{{selected?'':' as a draft competition'}}?</p>
-   <div class="mt-6 flex justify-end gap-3"><button type="button" :disabled="busy" aria-label="Cancel" title="Cancel" class="rounded-xl border border-[var(--border)] p-3 text-[#991B1B]" @click="confirmSave=false"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></button><button type="button" :disabled="busy" aria-label="Confirm save" title="Confirm save" class="rounded-xl bg-blue-600 p-3 text-white disabled:opacity-50" @click="save"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg></button></div>
+   <div v-if="completingCompetition" class="mt-4 space-y-2 rounded-lg border border-[var(--border)] p-3 text-sm">
+    <p v-if="overviewLoading" role="status">Checking final results…</p>
+    <template v-else>
+     <p v-if="overviewError" role="alert">{{overviewError}}</p>
+     <template v-else-if="overviewPendingResults.length">
+      <p class="font-semibold">{{overviewPendingResults.length}} events need final results reviewed.</p>
+      <ul class="space-y-1">
+       <li v-for="row in overviewPendingResults" :key="row.id">{{row.name}} · {{row.group}} · {{row.division}} — {{row.results}}</li>
+      </ul>
+     </template>
+     <p v-else>No outstanding finals for events with entries.</p>
+     <NuxtLink v-if="selected?.status==='active'" :to="{path:'/school/race-day',query:{competition:selected.id}}" class="block text-blue-600 underline">Review Event Day results</NuxtLink>
+     <NuxtLink v-if="selected" :to="{path:'/school/results',query:{competition:selected.id}}" class="block text-blue-600 underline">Review placings, house points and records</NuxtLink>
+    </template>
+   </div>
+   <div class="mt-6 flex justify-end gap-3"><button type="button" :disabled="busy" aria-label="Cancel" title="Cancel" class="rounded-xl border border-[var(--border)] p-3 text-[#991B1B]" @click="cancelSave"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></button><button type="button" :disabled="busy||(completingCompetition&&(overviewLoading||!!overviewError))" aria-label="Confirm save" title="Confirm save" class="rounded-xl bg-blue-600 p-3 text-white disabled:opacity-50" @click="save"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg></button></div>
   </section>
  </div>
  <div v-if="eventCompetition" class="fixed inset-0 z-40 grid place-items-center bg-black/60 p-4" @click.self="eventCompetition=null">
