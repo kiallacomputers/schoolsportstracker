@@ -57,6 +57,7 @@ export const staffHelpByPath: Readonly<Partial<Record<string, StaffHelp>>> = {
       'Select the events you want. Open Groups and divisions to check the age groups, year levels or open group, and the divisions.',
       'Check the event count, select Create draft, then select Confirm save.',
       'Open the draft and review its events and timetable before moving to Registrations. Use Event Day readiness before scoring and Results reconciliation after the competition.',
+      'Open a competition in Registrations, Active or Completed to find its Carnival Control Desk. Use the filters to find scheduling, staffing or unpublished results that need attention.',
     ],
     note: 'If you cannot see + New competition, ask a School Administrator to check your competition creation permission.',
   },
