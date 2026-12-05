@@ -10,6 +10,7 @@ export function useNavigation() {
       {label:'Competitions',to:'/school/competitions'+suffix},
       {label:'Registrations',to:'/school/registrations'+suffix},
       {label:'Event Day',to:'/school/race-day'+suffix},
+      {label:'Carnival Day',to:'/school/carnival-day'+suffix},
       {label:'Results',to:'/school/results'+suffix},
       {label:'School Records',to:'/school/records'+suffix},
       ...(schoolRole.value==='school_admin'?[{label:'Report an issue',to:'/school/report-issue'+suffix}]:[]),
