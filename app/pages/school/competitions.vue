@@ -38,7 +38,7 @@ async function loadOverviewStandings(c:Competition,request:number){
  }catch(e:any){if(request===overviewRequest)overviewStandingError.value=e.message||'Unable to load standings'}
 }
 const overviewStats=ref({events:0,scheduled:0,entries:0,students:0,registeredEvents:0,rounds:0,published:0})
-const overviewRows=ref<{id:string;name:string;group:string;division:string;date:string;time:string;venue:string;entries:number;scorers:string[];results:string}[]>([])
+const overviewRows=ref<{id:string;name:string;group:string;division:string;date:string;time:string;venue:string;entries:number;scorers:string[];results:string;duration:number;unpublished:number;finalPublished:boolean;assignedCoverage:boolean;staffClash:boolean}[]>([])
 const overviewUnscheduled=computed(()=>overviewRows.value.filter(row=>!row.date||!row.time))
 const overviewScorerGaps=computed(()=>overviewRows.value.filter(row=>row.scorers.length))
 type ScorerBooking={eventId:string;event:string;venue:string;start:number;end:number;slots:Set<string>}
@@ -137,6 +137,7 @@ async function openOverview(c:Competition, reviewOnly=false){
   if(request!==overviewRequest||overviewTarget.value?.id!==c.id)return
   const scorerGaps=new Map<string,string[]>()
   const scorerBookings=new Map<string,{name:string;events:Map<string,ScorerBooking>}>()
+  const coverageCheckedEvents=new Set<string>()
   const timingGaps:{id:string;label:string}[]=[]
   let rosterFailures=0
   if(!reviewOnly&&canReviewScorers.value&&['draft','registration','active'].includes(c.status)){
@@ -188,6 +189,7 @@ async function openOverview(c:Competition, reviewOnly=false){
        }
        if(gaps.length)scorerGaps.set(event.id,gaps)
       }
+      coverageCheckedEvents.add(event.id)
       if(assignedStaff&&!hasTime)timingGaps.push({id:event.id,label:eventLabel})
      }catch{
       rosterFailures++
@@ -198,6 +200,7 @@ async function openOverview(c:Competition, reviewOnly=false){
   }
   if(request!==overviewRequest||overviewTarget.value?.id!==c.id)return
   overviewScorerClashes.value=findScorerClashes(scorerBookings)
+  const clashEvents=new Set(overviewScorerClashes.value.flatMap(clash=>[clash.first.eventId,clash.second.eventId]))
   overviewScorerTimingGaps.value=timingGaps.sort((a,b)=>a.label.localeCompare(b.label))
   overviewScorerLoadFailures.value=rosterFailures
   function groupBy(rows:any[], key:string){
@@ -220,6 +223,8 @@ async function openOverview(c:Competition, reviewOnly=false){
    const final=eventRounds.find(r=>/^final$/i.test(r.name.trim()))
    const eventFinalists=finalistsByEvent.get(e.id)??[]
    let pending=''
+   let unpublished=0
+   let finalPublished=false
    if(eventEntries.length&&['active','completed'].includes(c.status)){
     if(!final)pending='Final round is missing'
     else if(eventRounds.some(r=>/^heats?$/i.test(r.name.trim()))&&!eventFinalists.length&&!(resultsByRound.get(final.id)??[]).some(r=>r.published_at))pending='Final qualifiers are missing'
@@ -230,14 +235,15 @@ async function openOverview(c:Competition, reviewOnly=false){
       const result=saved.get(id)
       return !result||!result.status||(result.status==='valid'&&result.performance_value==null)
      }).length
-     const unpublished=expected.filter(id=>{
+     unpublished=expected.filter(id=>{
       const result=saved.get(id)
       return result?.status&&(result.status!=='valid'||result.performance_value!=null)&&!result.published_at
      }).length
+     finalPublished=expected.length>0&&expected.every(id=>Boolean(saved.get(id)?.published_at))
      pending=[missing&&missing+' missing',unpublished&&unpublished+' unpublished'].filter(Boolean).join(' · ')
     }
    }
-   return {id:e.id,name:e.event_definitions?.name||'Event',group:e.age_group||'Open',division:e.division||'Open',date:e.scheduled_on||'',time:e.starts_at?.slice(0,5)||'',venue:e.venue||'',entries:eventEntries.length,scorers:scorerGaps.get(e.id)??[],results:pending}
+   return {id:e.id,name:e.event_definitions?.name||'Event',group:e.age_group||'Open',division:e.division||'Open',date:e.scheduled_on||'',time:e.starts_at?.slice(0,5)||'',venue:e.venue||'',entries:eventEntries.length,scorers:scorerGaps.get(e.id)??[],results:pending,duration:Number(e.duration_minutes)||0,unpublished,finalPublished,assignedCoverage:coverageCheckedEvents.has(e.id),staffClash:clashEvents.has(e.id)}
   }).sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||(a.time||'99:99').localeCompare(b.time||'99:99')||a.name.localeCompare(b.name))
  }catch(e:any){if(request===overviewRequest)overviewError.value=e.message||'Unable to load competition overview'}finally{if(request===overviewRequest)overviewLoading.value=false}
 }
@@ -730,7 +736,7 @@ watch(schoolId,()=>{overviewRequest++;overviewTarget.value=null;copySource.value
    <tbody><tr v-for="c in visible" :key="c.id" class="border-b border-[var(--border)]"><td class="py-4 font-semibold"><button type="button" class="text-left text-blue-600 hover:underline" @click="openOverview(c)">{{c.name}}</button></td><td class="p-3">{{sportName(c.sport_id)}}</td><td class="p-3">{{c.school_year}}</td><td class="p-3">{{c.starts_on||'Not scheduled'}}</td><td class="p-3 capitalize">{{c.status.replaceAll('_',' ')}}</td><td class="p-3"><div class="flex items-center gap-2"><button type="button" @click="registrationTarget=c" :aria-label="'Manage registrations for '+c.name" :title="'Manage registrations for '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></button><button :aria-label="'Manage events for '+c.name" :title="'Manage events for '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600" @click="openEvents(c)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h1M3 12h1M3 18h1"/></svg></button><button :aria-label="'Scoring settings for '+c.name" :title="'Scoring settings for '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600" @click="openScoring(c)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v6a5 5 0 0 1-10 0V4Z"/><path d="M7 6H4v2a4 4 0 0 0 4 4M17 6h3v2a4 4 0 0 1-4 4"/></svg></button><button v-if="platformAdmin&&c.status==='active'" type="button" :aria-label="'Return '+c.name+' to Registrations'" title="Return to Registrations (Platform Admin)" class="rounded-lg border border-[var(--border)] p-2 text-amber-600" @click="rollbackTarget=c"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-2"/></svg></button><button v-if="canEdit(c)"  :aria-label="'Edit '+c.name" :title="'Edit '+c.name" class="rounded-lg border border-[var(--border)] p-2 text-blue-600" @click="edit(c)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L9 17l-4 1 1-4Z"/></svg></button><span v-else class="text-xs text-[var(--muted)]">View only</span></div></td></tr></tbody>
   </table><p v-if="!visible.length" class="py-8 text-center text-sm text-[var(--muted)]">No matching competitions.</p></div>
  </UiPanel>
- <div v-if="overviewTarget&&!dialog" class="fixed inset-0 z-[45] grid place-items-center bg-black/70 p-4"><section role="dialog" aria-modal="true" aria-label="Competition dashboard" class="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-[var(--surface)] p-6 text-[var(--ink)] space-y-5"><header class="flex justify-between gap-3"><div><h2 class="text-2xl font-bold">{{overviewTarget.name}}</h2><p class="text-sm text-[var(--muted)]">{{sportName(overviewTarget.sport_id)}} · {{overviewTarget.school_year}} · {{overviewTarget.starts_on||'Date not set'}}</p><p class="capitalize font-semibold">{{overviewTarget.status}}</p></div><div class="flex gap-2 items-start"><button type="button" :disabled="overviewLoading" class="rounded-lg border p-2" @click="openOverview(overviewTarget)">Refresh</button><button type="button" aria-label="Close dashboard" class="rounded-lg border p-2" @click="overviewTarget=null">✕</button></div></header><div class="flex flex-wrap gap-2"><button class="rounded-lg border px-3 py-2" @click="openEvents(overviewTarget);overviewTarget=null">Manage events</button><button v-if="canCreate&&canEdit(overviewTarget)" type="button" class="rounded-lg border px-3 py-2" @click="beginCompetitionCopy(overviewTarget)">Create from this competition</button><button class="rounded-lg border px-3 py-2" @click="registrationTarget=overviewTarget;overviewTarget=null">Registrations</button><button class="rounded-lg border px-3 py-2" @click="openScoring(overviewTarget);overviewTarget=null">Scoring settings</button><NuxtLink v-if="overviewTarget.status==='active'" :to="{path:'/school/race-day',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Event Day</NuxtLink><span v-else class="rounded-lg border px-3 py-2 opacity-50" title="Available when competition is active">Event Day</span><NuxtLink :to="{path:'/school/results',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Results</NuxtLink></div><p v-if="overviewLoading">Loading competition statistics…</p><p v-else-if="overviewError" role="alert" class="text-red-600">{{overviewError}}</p><template v-else><div class="grid grid-cols-2 gap-3 md:grid-cols-3"><div v-for="m in overviewMetrics" :key="m.label" class="rounded-xl border border-[var(--border)] p-4"><p class="text-sm text-[var(--muted)]">{{m.label}}</p><p class="text-3xl font-bold">{{m.value}}</p></div></div><section class="rounded-xl border border-[var(--border)] p-4 space-y-3">
+ <div v-if="overviewTarget&&!dialog" class="fixed inset-0 z-[45] grid place-items-center bg-black/70 p-4"><section role="dialog" aria-modal="true" aria-label="Competition dashboard" class="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-[var(--surface)] p-6 text-[var(--ink)] space-y-5"><header class="flex justify-between gap-3"><div><h2 class="text-2xl font-bold">{{overviewTarget.name}}</h2><p class="text-sm text-[var(--muted)]">{{sportName(overviewTarget.sport_id)}} · {{overviewTarget.school_year}} · {{overviewTarget.starts_on||'Date not set'}}</p><p class="capitalize font-semibold">{{overviewTarget.status}}</p></div><div class="flex gap-2 items-start"><button type="button" :disabled="overviewLoading" class="rounded-lg border p-2" @click="openOverview(overviewTarget)">Refresh</button><button type="button" aria-label="Close dashboard" class="rounded-lg border p-2" @click="overviewTarget=null">✕</button></div></header><div class="flex flex-wrap gap-2"><button class="rounded-lg border px-3 py-2" @click="openEvents(overviewTarget);overviewTarget=null">Manage events</button><button v-if="canCreate&&canEdit(overviewTarget)" type="button" class="rounded-lg border px-3 py-2" @click="beginCompetitionCopy(overviewTarget)">Create from this competition</button><button class="rounded-lg border px-3 py-2" @click="registrationTarget=overviewTarget;overviewTarget=null">Registrations</button><button class="rounded-lg border px-3 py-2" @click="openScoring(overviewTarget);overviewTarget=null">Scoring settings</button><NuxtLink v-if="overviewTarget.status==='active'" :to="{path:'/school/race-day',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Event Day</NuxtLink><span v-else class="rounded-lg border px-3 py-2 opacity-50" title="Available when competition is active">Event Day</span><NuxtLink :to="{path:'/school/results',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Results</NuxtLink></div><p v-if="overviewLoading">Loading competition statistics…</p><p v-else-if="overviewError" role="alert" class="text-red-600">{{overviewError}}</p><template v-else><CarnivalControlDesk v-if="['registration','active','completed'].includes(overviewTarget.status)" :rows="overviewRows" :competition="overviewTarget.id" :stage="overviewTarget.status" :school="schoolId" :coverage-checked="canReviewScorers&&['registration','active'].includes(overviewTarget.status)" /><div class="grid grid-cols-2 gap-3 md:grid-cols-3"><div v-for="m in overviewMetrics" :key="m.label" class="rounded-xl border border-[var(--border)] p-4"><p class="text-sm text-[var(--muted)]">{{m.label}}</p><p class="text-3xl font-bold">{{m.value}}</p></div></div><section class="rounded-xl border border-[var(--border)] p-4 space-y-3">
  <div class="flex flex-wrap items-center justify-between gap-3">
   <h3 class="font-bold">Event Day readiness</h3>
   <button v-if="canReviewScorers&&overviewRows.length" type="button" :disabled="packBusy" class="rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50" @click="downloadCompetitionPack()">{{packBusy?'Preparing PDF…':'Download Event Day pack (PDF)'}}</button>
