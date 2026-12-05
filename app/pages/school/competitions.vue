@@ -41,6 +41,33 @@ const overviewStats=ref({events:0,scheduled:0,entries:0,students:0,registeredEve
 const overviewRows=ref<{id:string;name:string;group:string;division:string;date:string;time:string;venue:string;entries:number;scorers:string[];results:string}[]>([])
 const overviewUnscheduled=computed(()=>overviewRows.value.filter(row=>!row.date||!row.time))
 const overviewScorerGaps=computed(()=>overviewRows.value.filter(row=>row.scorers.length))
+type ScorerBooking={eventId:string;event:string;venue:string;start:number;end:number;slots:Set<string>}
+type ScorerClash={staffId:string;staffName:string;first:ScorerBooking;second:ScorerBooking}
+const overviewScorerClashes=ref<ScorerClash[]>([])
+const overviewScorerTimingGaps=ref<{id:string;label:string}[]>([])
+const overviewScorerLoadFailures=ref(0)
+const clashTimeFormat=new Intl.DateTimeFormat('en-AU',{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'})
+function scorerBookingTime(booking:ScorerBooking){
+ return clashTimeFormat.formatRange(booking.start,booking.end)
+}
+function findScorerClashes(bookings:Map<string,{name:string;events:Map<string,ScorerBooking>}>){
+ const clashes:ScorerClash[]=[]
+ for(const [staffId,staff] of bookings){
+  const ordered=[...staff.events.values()].sort((a,b)=>a.start-b.start||a.event.localeCompare(b.event))
+  for(let i=0;i<ordered.length;i++){
+   const first=ordered[i]
+   for(let j=i+1;j<ordered.length&&ordered[j].start<first.end;j++){
+    clashes.push({staffId,staffName:staff.name,first,second:ordered[j]})
+   }
+  }
+ }
+ return clashes.sort((a,b)=>a.first.start-b.first.start||a.staffName.localeCompare(b.staffName)||a.second.start-b.second.start)
+}
+const overviewRosterEvents=computed(()=>{
+ const affected=new Set(overviewScorerClashes.value.flatMap(clash=>[clash.first.eventId,clash.second.eventId]))
+ return overviewRows.value.map(row=>({id:row.id,label:[row.name,row.group,row.division].join(' · ')}))
+  .sort((a,b)=>Number(affected.has(b.id))-Number(affected.has(a.id)))
+})
 const overviewPendingResults=computed(()=>overviewRows.value.filter(row=>row.results))
 const packBusy=ref(false),packError=ref(''),resultsPackError=ref('')
 async function downloadCompetitionPack(kind:'event-day'|'results'='event-day'){
@@ -89,10 +116,13 @@ async function openOverview(c:Competition, reviewOnly=false){
  const request=++overviewRequest
  packError.value=''
  resultsPackError.value=''
+ overviewScorerClashes.value=[]
+ overviewScorerTimingGaps.value=[]
+ overviewScorerLoadFailures.value=0
  overviewTarget.value=c;overviewLoading.value=true;overviewError.value='';overviewRows.value=[];overviewStandingError.value='';overviewHouse.value=[];overviewIndividual.value=[]
  try{
   await loadOverviewStandings(c,request)
-  const ev=await overviewPages(()=>db.from('competition_events').select('id,age_group,division,scheduled_on,starts_at,venue,event_definitions(name,measurement)').eq('competition_id',c.id).order('id'))
+  const ev=await overviewPages(()=>db.from('competition_events').select('id,age_group,division,scheduled_on,starts_at,duration_minutes,venue,event_definitions(name,measurement)').eq('competition_id',c.id).order('id'))
   const entries:any[]=[],rounds:any[]=[],participants:any[]=[],results:any[]=[],finalists:any[]=[]
   for(let i=0;i<ev.length;i+=50){
    const ids=ev.slice(i,i+50).map(e=>e.id)
@@ -106,6 +136,9 @@ async function openOverview(c:Competition, reviewOnly=false){
   }
   if(request!==overviewRequest||overviewTarget.value?.id!==c.id)return
   const scorerGaps=new Map<string,string[]>()
+  const scorerBookings=new Map<string,{name:string;events:Map<string,ScorerBooking>}>()
+  const timingGaps:{id:string;label:string}[]=[]
+  let rosterFailures=0
   if(!reviewOnly&&canReviewScorers.value&&['draft','registration','active'].includes(c.status)){
    const supported=ev.filter(e=>['time_ms','duration_ms','distance_mm'].includes(e.event_definitions?.measurement))
    for(let i=0;i<supported.length;i+=8){
@@ -114,30 +147,59 @@ async function openOverview(c:Competition, reviewOnly=false){
      try{
       const {data:roster,error}=await db.rpc('scorer_roster',{p_school:c.organiser_school_id,p_event:event.id})
       if(error)throw error
-      const eligible=new Set(roster.staff.map((person:{id:string})=>person.id))
-      const assigned=(round:string,lane:number)=>roster.assignments.some((assignment:{round:string;lane:number;user:string})=>
-       assignment.round===round&&assignment.lane===lane&&eligible.has(assignment.user))
+      const eligible=new Map<string,string>(roster.staff.map((person:{id:string;name:string})=>[person.id,person.name]))
+      const assignments=roster.assignments as {round:string;lane:number;user:string}[]
+      const eventLabel=[event.event_definitions?.name||'Event',event.age_group,event.division].filter(Boolean).join(' · ')
+      const start=event.scheduled_on&&event.starts_at
+       ? Date.parse(event.scheduled_on+'T'+event.starts_at+'Z') : NaN
+      const eventDuration=Number(event.duration_minutes)
+      const hasTime=Number.isFinite(start)&&eventDuration>0
+      let assignedStaff=false
+      function book(user:string,slot:string){
+       const name=eligible.get(user)
+       if(!name)return
+       assignedStaff=true
+       if(!hasTime)return
+       const staff=scorerBookings.get(user)??{name,events:new Map<string,ScorerBooking>()}
+       const booking=staff.events.get(event.id)??{
+        eventId:event.id,event:eventLabel,venue:event.venue||'Venue to be set',
+        start,end:start+eventDuration*60_000,slots:new Set<string>(),
+       }
+       booking.slots.add(slot)
+       staff.events.set(event.id,booking)
+       scorerBookings.set(user,staff)
+      }
       if(!roster.lanes){
-       if(!assigned('',0))scorerGaps.set(event.id,['No field scorer assigned'])
-       return
+       const field=assignments.filter(a=>a.round===''&&a.lane===0&&eligible.has(a.user))
+       for(const assignment of field)book(assignment.user,'Field')
+       if(!field.length)scorerGaps.set(event.id,['No field scorer assigned'])
+      }else{
+       const gaps:string[]=[]
+       const targets=['Final',...roster.heats.map((heat:number)=>'Heat '+heat)]
+       for(const target of targets){
+        const missing:number[]=[]
+        for(let lane=1;lane<=roster.lanes;lane++){
+         const override=assignments.find(a=>a.round===target&&a.lane===lane)
+         const assignment=override??assignments.find(a=>a.round===''&&a.lane===lane)
+         if(assignment&&eligible.has(assignment.user))book(assignment.user,target+' lane '+lane)
+         else missing.push(lane)
+        }
+        if(missing.length)gaps.push(target+' · lanes '+missing.join(', '))
+       }
+       if(gaps.length)scorerGaps.set(event.id,gaps)
       }
-      const gaps:string[]=[]
-      const targets=['Final',...roster.heats.map((heat:number)=>'Heat '+heat)]
-      for(const target of targets){
-       const lanes=Array.from({length:roster.lanes},(_,index)=>index+1).filter(lane=>{
-        const override=roster.assignments.some((assignment:{round:string;lane:number})=>assignment.round===target&&assignment.lane===lane)
-        return !assigned(override?target:'',lane)
-       })
-       if(lanes.length)gaps.push(target+' · lanes '+lanes.join(', '))
-      }
-      if(gaps.length)scorerGaps.set(event.id,gaps)
+      if(assignedStaff&&!hasTime)timingGaps.push({id:event.id,label:eventLabel})
      }catch{
+      rosterFailures++
       scorerGaps.set(event.id,['Scorer assignments could not be checked'])
      }
     }))
    }
   }
   if(request!==overviewRequest||overviewTarget.value?.id!==c.id)return
+  overviewScorerClashes.value=findScorerClashes(scorerBookings)
+  overviewScorerTimingGaps.value=timingGaps.sort((a,b)=>a.label.localeCompare(b.label))
+  overviewScorerLoadFailures.value=rosterFailures
   function groupBy(rows:any[], key:string){
    const grouped=new Map<string,any[]>()
    for(const row of rows){
@@ -690,10 +752,37 @@ watch(schoolId,()=>{overviewRequest++;overviewTarget.value=null;copySource.value
   <ul v-if="overviewScorerGaps.length" class="mt-2 space-y-2">
    <li v-for="row in overviewScorerGaps" :key="row.id"><strong>{{row.name}} · {{row.group}} · {{row.division}}</strong><div>{{row.scorers.join(' • ')}}</div></li>
   </ul>
-  <div class="mt-2">
-   <ScorerRoster :school="overviewTarget.organiser_school_id || schoolId" :events="overviewRows.map(row=>({id:row.id,label:[row.name,row.group,row.division].join(' · ')}))"/>
-  </div>
  </details>
+ <details v-if="canReviewScorers&&['draft','registration','active'].includes(overviewTarget.status)" class="text-sm">
+  <summary class="cursor-pointer font-semibold" :class="{'text-amber-700':overviewScorerClashes.length}">
+   {{overviewScorerClashes.length}} scorer assignment {{overviewScorerClashes.length===1?'clash':'clashes'}}
+  </summary>
+  <p class="mt-2 text-[var(--muted)]">Assignments are checked against each event’s full scheduled duration.</p>
+  <p v-if="overviewScorerLoadFailures" class="mt-2 text-amber-700">Could not check assignments for {{overviewScorerLoadFailures}} events. Refresh to retry.</p>
+  <div v-if="overviewScorerTimingGaps.length" class="mt-2">
+   <p class="font-semibold">Set a date, start time and duration to check these assignments</p>
+   <ul class="mt-1 space-y-1">
+    <li v-for="row in overviewScorerTimingGaps" :key="row.id">{{row.label}}
+     <button v-if="canEdit(overviewTarget)&&['draft','registration'].includes(overviewTarget.status)" type="button" class="ml-2 text-blue-600 underline" @click="scheduleOverviewEvent(overviewTarget,row.id)">Edit schedule</button>
+    </li>
+   </ul>
+  </div>
+  <ul v-if="overviewScorerClashes.length" class="mt-3 space-y-2">
+   <li v-for="clash in overviewScorerClashes" :key="clash.staffId+'-'+clash.first.eventId+'-'+clash.second.eventId" class="rounded-lg border border-[var(--border)] p-3">
+    <strong>{{clash.staffName}}</strong>
+    <div class="mt-2 grid gap-3 sm:grid-cols-2">
+     <div v-for="booking in [clash.first,clash.second]" :key="booking.eventId">
+      <p class="font-semibold">{{booking.event}}</p>
+      <p>{{scorerBookingTime(booking)}} · {{booking.venue}}</p>
+      <p class="text-[var(--muted)]">{{[...booking.slots].join(', ')}}</p>
+     </div>
+    </div>
+   </li>
+  </ul>
+ </details>
+ <div v-if="canReviewScorers&&['draft','registration','active'].includes(overviewTarget.status)" @close.capture="openOverview(overviewTarget)">
+  <ScorerRoster :school="overviewTarget.organiser_school_id || schoolId" :events="overviewRosterEvents"/>
+ </div>
 </section>
 <section v-if="['active','completed'].includes(overviewTarget.status)" class="rounded-xl border border-[var(--border)] p-4 space-y-3">
  <div class="flex flex-wrap items-center justify-between gap-3">
