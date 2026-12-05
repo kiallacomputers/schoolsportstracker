@@ -44,12 +44,9 @@ const recordGroups=computed(()=>{
  }))
 })
 const current=computed(()=>records.value.find(r=>r.event_definition_id===selectedDefinition.value&&r.age_group===ageGroup.value&&r.division===division.value&&r.record_scope===recordScope.value))
-const timeBased=computed(()=>definition.value?.measurement?.startsWith('time'))
-const formatTime=(ms:number)=>{const h=Math.round(ms/10);return Math.floor(h/6000)+':'+String(Math.floor(h%6000/100)).padStart(2,'0')+':'+String(h%100).padStart(2,'0')}
-function format(v:number,measurement=definition.value?.measurement){
- if(measurement==='distance_mm')return (v/1000).toFixed(3)+' m'
- if(measurement==='time_ms'||measurement==='duration_ms')return formatTime(v)
- return String(v)
+const timeBased=computed(()=>['time_ms', 'duration_ms'].includes(definition.value?.measurement ?? ''))
+function format(value: number, measurement = definition.value?.measurement) {
+ return formatPerformance(measurement, value)
 }
 const matching=computed(()=>candidates.value.filter(r=>r.competition_type===(recordScope.value==='ISR'?'inter_school':'intra_school')&&r.event_definition_id===selectedDefinition.value&&r.age_group===ageGroup.value&&r.division===division.value&&r.status==='valid'&&r.published_at&&r.performance_value>0))
 const improved=computed(()=>current.value?matching.value.filter(r=>timeBased.value?r.performance_value<current.value.performance_value:r.performance_value>current.value.performance_value).sort((a,b)=>timeBased.value?a.performance_value-b.performance_value:b.performance_value-a.performance_value):[])
@@ -105,7 +102,7 @@ async function importRecords(){
   if(school===schoolId.value)error.value=e.message||'Unable to import school records'
  }finally{busy.value=false}
 }
-function resetForm(){holder.value=current.value?.holder_name||'';value.value=current.value?(timeBased.value?formatTime(Number(current.value.performance_value)):String(current.value.performance_value)):'';achieved.value=current.value?.achieved_on||''}
+function resetForm(){holder.value=current.value?.holder_name||'';value.value=current.value?(timeBased.value?formatRaceTime(Number(current.value.performance_value)):String(current.value.performance_value)):'';achieved.value=current.value?.achieved_on||''}
 async function load(){
  if(!schoolId.value)return
  busy.value=true;error.value=''
@@ -126,7 +123,7 @@ async function load(){
 function reviewCandidate(r:any){
  error.value=''
  holder.value=r.holder_name
- value.value=timeBased.value?formatTime(Number(r.performance_value)):String(r.performance_value)
+ value.value=timeBased.value?formatRaceTime(Number(r.performance_value)):String(r.performance_value)
  achieved.value=r.achieved_on||''
  confirm.value=true
 }

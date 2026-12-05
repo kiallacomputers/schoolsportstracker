@@ -29,17 +29,6 @@ function performance(result: Result) {
   return formatPerformance(result.measurement, result.value)
 }
 
-function formatPerformance(measurement: string, value: number | null) {
-  if (value === null) return '—'
-  if (measurement === 'distance_mm') return (value / 1000).toFixed(3) + ' m'
-  if (['time_ms', 'duration_ms'].includes(measurement)) {
-    const hundredths = Math.floor(value / 10)
-    const seconds = Math.floor(hundredths / 100)
-    return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ':' + String(hundredths % 100).padStart(2, '0')
-  }
-  return String(value)
-}
-
 async function act(action: string, eventId?: string) {
   if (busy.value) return
   busy.value = true

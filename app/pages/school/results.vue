@@ -54,7 +54,10 @@ function resultRecordStatus(r:any,scope:string){
 const publishedResults=computed(()=>results.value.filter(r=>r.published_at).sort((a,b)=>(a.placing_position??9999)-(b.placing_position??9999)||entryName(a.entry_id).localeCompare(entryName(b.entry_id))))
 const orderedTotals=computed(()=>[...totals.value].sort((a,b)=>Number(b.total_points)-Number(a.total_points)||houseName(a.house_id).localeCompare(houseName(b.house_id))))
 const publishedCount=computed(()=>publishedResults.value.length)
-function performance(r:any){if(r.status!=='valid'||r.performance_value==null)return r.status.toUpperCase();const measurement=selectedEvent.value?.event_definitions?.measurement||'';const n=Number(r.performance_value);if(measurement==='distance_mm')return (n/1000).toFixed(3)+' m';if(measurement==='time_ms'||measurement==='duration_ms')return (n/1000).toFixed(3)+' s';return String(n)}
+function performance(result: { status: string, performance_value: number | null }) {
+  if (result.status !== 'valid') return result.status.toUpperCase()
+  return formatPerformance(selectedEvent.value?.event_definitions?.measurement, result.performance_value)
+}
 async function get(table:string,fields:string,key:string,value:string){const {data,error:e}=await db.from(table).select(fields).eq(key,value);if(e)throw e;return data||[]}
 async function loadCompetitions(){
  competitionId.value='';eventId.value='';roundId.value='';events.value=[];rounds.value=[];results.value=[];totals.value=[];error.value=''
