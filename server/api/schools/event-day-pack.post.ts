@@ -11,8 +11,10 @@ type RaceSlot = { competition_event_id: string; entry_id: string; lane_number: n
 export default defineEventHandler(async event => {
  const authorization = getHeader(event, 'authorization') || ''
  if (!/^Bearer\s+\S+$/i.test(authorization)) throw createError({ statusCode: 401, statusMessage: 'Sign in required' })
- const body = await readBody<{ competition?: string }>(event)
+ const body = await readBody<{ competition?: string; kind?: 'results' }>(event)
  if (!uuid.test(body?.competition || '')) throw createError({ statusCode: 400, statusMessage: 'Select a competition' })
+ const resultsPack = body.kind === 'results'
+ const packName = resultsPack ? 'Results pack' : 'Event Day pack'
  const url = (process.env.SUPABASE_URL || process.env.NUXT_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '')
  const key = process.env.NUXT_PUBLIC_SUPABASE_KEY || process.env.SUPABASE_KEY
  if (!url || !key) throw createError({ statusCode: 503, statusMessage: 'Event Day pack service unavailable' })
@@ -46,17 +48,28 @@ export default defineEventHandler(async event => {
   return data
  }
 
- const [meet] = await rows('competitions', 'id,name,organiser_school_id,schools!competitions_organiser_school_id_fkey(name)', { id: 'eq.' + body.competition })
+ const [meet] = await rows('competitions', 'id,name,status,scoring_format,organiser_school_id,schools!competitions_organiser_school_id_fkey(name)', { id: 'eq.' + body.competition })
  if (!meet?.organiser_school_id) throw createError({ statusCode: 404, statusMessage: 'Competition unavailable' })
  const events = await rows('competition_events',
   'id,age_group,division,scheduled_on,starts_at,venue,schedule_order,event_definitions(name,measurement)',
   { competition_id: 'eq.' + meet.id }, 'scheduled_on.asc.nullslast,starts_at.asc.nullslast,schedule_order.asc.nullslast,id')
  if (!events.length) throw createError({ statusCode: 409, statusMessage: 'Add events before downloading the pack' })
 
+ async function rpcRows(name: string, args: Record<string, string>, order: string, select?: string) {
+  const data: any[] = []
+  for (let offset = 0;; offset += 500) {
+   const query = new URLSearchParams({ order, offset: String(offset), limit: '500', ...(select ? { select } : {}) })
+   const page = await request('rpc/' + name + '?' + query, { method: 'POST', body: JSON.stringify(args) })
+   data.push(...page)
+   if (page.length < 500) return data
+  }
+ }
+
  // The roster RPC enforces the existing school and platform administrator permissions.
  const rosters = new Map<string, any>()
- for (let offset = 0; offset < events.length; offset += 8) {
-  await Promise.all(events.slice(offset, offset + 8).map(async item => {
+ const rosterEvents=resultsPack ? events.slice(0,1) : events
+ for (let offset = 0; offset < rosterEvents.length; offset += 8) {
+  await Promise.all(rosterEvents.slice(offset, offset + 8).map(async item => {
    const roster = await request('rpc/scorer_roster', {
     method: 'POST', body: JSON.stringify({ p_school: meet.organiser_school_id, p_event: item.id }),
    })
@@ -78,8 +91,56 @@ export default defineEventHandler(async event => {
  const eventName = (item: any) => [item.event_definitions?.name || 'Event', item.age_group, item.division].filter(Boolean).join(' · ')
  const when = (item: any) => [dateLabel(item.scheduled_on), item.starts_at?.slice(0, 5) || 'Time to be set'].join(' · ')
 
+ const finalsByEvent = new Map(rounds.filter(round => /^final$/i.test(round.name.trim()))
+  .map(round => [round.competition_event_id, round.id]))
+ const finalResults = resultsPack ? await byIds('event_results',
+  'id,round_id,entry_id,status,performance_value,placing_position,published_at', 'round_id', [...finalsByEvent.values()]) : []
+ const unfinished: string[][] = []
+ const placings: string[][] = []
+ const performance = (value: number | null, measurement: string) => {
+  if (value == null) return ''
+  if (measurement === 'distance_mm') return (value / 1000).toFixed(3) + ' m'
+  if (['time_ms', 'duration_ms'].includes(measurement)) {
+   const hundredths = Math.round(value / 10)
+   return Math.floor(hundredths / 6000) + ':' + String(Math.floor(hundredths / 100) % 60).padStart(2, '0')
+    + '.' + String(hundredths % 100).padStart(2, '0')
+  }
+  return String(value)
+ }
+ if (resultsPack) for (const item of events) {
+  const entered = entries.filter(entry => entry.competition_event_id === item.id)
+  if (!entered.length) continue
+  const expectedFinalists = finals.filter(slot => slot.competition_event_id === item.id)
+  const finalRound = finalsByEvent.get(item.id)
+  const published = finalResults.filter(result => result.round_id === finalRound && result.published_at &&
+   result.status && (result.status !== 'valid' || result.performance_value != null))
+  const expectsQualifiers = heats.some(slot => slot.competition_event_id === item.id) ||
+   rounds.some(round => round.competition_event_id === item.id && /^heats?$/i.test(round.name.trim()))
+  const expected = expectedFinalists.length ? expectedFinalists.map(slot => slot.entry_id) : entered.map(entry => entry.id)
+  const missing = expected.filter(entry => !published.some(result => result.entry_id === entry)).length
+  if (!finalRound) unfinished.push([eventName(item), 'Final round is missing'])
+  else if (expectsQualifiers && !expectedFinalists.length && !published.length) unfinished.push([eventName(item), 'Final qualifiers are pending'])
+  else if (missing) unfinished.push([eventName(item), missing + ' missing or unpublished'])
+  published.sort((a, b) => (a.placing_position ?? Infinity) - (b.placing_position ?? Infinity) ||
+   (entryNames.get(a.entry_id) || '').localeCompare(entryNames.get(b.entry_id) || ''))
+  for (const result of published) placings.push([eventName(item), String(result.placing_position ?? ''),
+   entryNames.get(result.entry_id) || 'Name unavailable', result.status === 'valid'
+    ? performance(result.performance_value, item.event_definitions?.measurement) : String(result.status).toUpperCase()])
+ }
+ const provisional = resultsPack && (unfinished.length > 0 || !placings.length || !['active', 'completed'].includes(meet.status))
+ const format = meet.scoring_format || 'house'
+ const [houses, totals, champions, records] = resultsPack ? await Promise.all([
+  format === 'individual' ? [] : rows('school_houses', 'id,name', { school_id: 'eq.' + meet.organiser_school_id }),
+  format === 'individual' ? [] : rows('competition_house_totals', 'house_id,total_points',
+   { competition_id: 'eq.' + meet.id, school_id: 'eq.' + meet.organiser_school_id }, 'house_id'),
+  format === 'house' ? [] : rpcRows('competition_individual_standings',
+   { p_competition_id: meet.id, p_school_id: meet.organiser_school_id }, 'age_group,division,rank,student_id'),
+  rpcRows('competition_record_certificates', { p_competition: meet.id }, 'event_name,age_group,division,student_name,result_id,student_id,record_scope',
+   'event_name,age_group,division,student_name,result_id,student_id,record_scope,performance_value,measurement,achieved_on'),
+ ]) : [[], [], [], []]
+
  const pdf = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 38, autoFirstPage: false, bufferPages: true,
-  info: { Title: meet.name + ' - Event Day pack' } })
+  info: { Title: meet.name + ' - ' + packName } })
  const chunks: Buffer[] = []
  const completed = new Promise<Buffer>((resolve, reject) => {
   pdf.on('data', (chunk: Buffer) => chunks.push(chunk))
@@ -96,7 +157,7 @@ export default defineEventHandler(async event => {
   pdf.addPage()
   const width = pdf.page.width - left * 2
   pdf.rect(0, 0, pdf.page.width, 7).fill(navy)
-  pdf.font('Helvetica-Bold').fontSize(11).fillColor(navy).text('SPORTSTRACKER  /  EVENT DAY PACK', left, 29, { lineBreak: false })
+  pdf.font('Helvetica-Bold').fontSize(11).fillColor(navy).text('SPORTSTRACKER  /  ' + packName.toUpperCase() + (provisional ? '  /  PROVISIONAL' : ''), left, 29, { lineBreak: false })
   pdf.font('Helvetica-Bold').fontSize(22).text(title, left, 49, { width, height: 30, ellipsis: true })
   pdf.font('Helvetica').fontSize(10).fillColor(muted).text(subtitle, left, 82, { width, height: 29, ellipsis: true })
   pdf.moveTo(left, 112).lineTo(pdf.page.width-left, 112).lineWidth(1).strokeColor('#cad5df').stroke()
@@ -127,6 +188,30 @@ export default defineEventHandler(async event => {
  }
 
  const identity = [meet.schools?.name, meet.name].filter(Boolean).join(' · ')
+ if (resultsPack) {
+  table('Published final placings', identity, ['Event', 'Place', 'Competitor / team', 'Result'], [290, 65, 290, 120],
+   placings.length ? placings : [['No published finals', '', '', '']])
+  if (unfinished.length) table('Outstanding finals', identity, ['Event', 'Status'], [410, 355], unfinished)
+  if (format !== 'individual') {
+   const scores = new Map(totals.map(row => [row.house_id, Number(row.total_points)]))
+   const ranked = houses.map(house => ({ name: house.name, points: scores.get(house.id) ?? 0 }))
+    .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name))
+   table('House standings', identity, ['Position', 'House', 'Points'], [110, 490, 165],
+    ranked.length ? ranked.map(row => [String(ranked.findIndex(other => other.points === row.points) + 1), row.name, String(row.points)])
+     : [['', 'No houses configured', '']])
+  }
+  if (format !== 'house') {
+   const podium = champions.filter(row => Number(row.rank) <= 3).map(row => [
+    [row.age_group, row.division].filter(Boolean).join(' · '), String(row.rank), row.student_name, String(row.total_points),
+   ])
+   table('Individual championship standings', identity, ['Group', 'Position', 'Student', 'Points'], [225, 90, 310, 140],
+    podium.length ? podium : [['No published standings', '', '', '']])
+  }
+  const recordRows = records.map(row => [[row.event_name, row.age_group, row.division].filter(Boolean).join(' · '),
+   row.student_name, row.record_scope, performance(row.performance_value, row.measurement), row.achieved_on ? dateLabel(row.achieved_on) : ''])
+  table('New records', identity, ['Event', 'Record holder', 'Type', 'Result', 'Date'], [242, 205, 55, 94, 169],
+   recordRows.length ? recordRows : [['No new records', '', '', '', '']])
+ } else {
  table('Running order', identity, ['Date', 'Start', 'Event', 'Venue'], [190, 100, 320, 155],
   events.map(item => [dateLabel(item.scheduled_on), item.starts_at?.slice(0, 5) || 'TBC', eventName(item), item.venue || 'Venue to be set']))
  const assignments = events.flatMap(item => {
@@ -185,6 +270,7 @@ export default defineEventHandler(async event => {
    }
   }
  }
+ }
  const range = pdf.bufferedPageRange()
  for (let index = 0; index < range.count; index++) {
   pdf.switchToPage(index)
@@ -195,6 +281,6 @@ export default defineEventHandler(async event => {
  const file = await completed
  const safeName = meet.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 100)
  setResponseHeader(event, 'Cache-Control', 'private, no-store')
- setResponseHeader(event, 'Content-Disposition', 'attachment; filename="' + (safeName || 'competition') + '-event-day-pack.pdf"')
+ setResponseHeader(event, 'Content-Disposition', 'attachment; filename="' + (safeName || 'competition') + (resultsPack ? '-results-pack.pdf"' : '-event-day-pack.pdf"'))
  return send(event, file, 'application/pdf')
 })

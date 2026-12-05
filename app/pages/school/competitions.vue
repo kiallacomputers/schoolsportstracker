@@ -42,34 +42,36 @@ const overviewRows=ref<{id:string;name:string;group:string;division:string;date:
 const overviewUnscheduled=computed(()=>overviewRows.value.filter(row=>!row.date||!row.time))
 const overviewScorerGaps=computed(()=>overviewRows.value.filter(row=>row.scorers.length))
 const overviewPendingResults=computed(()=>overviewRows.value.filter(row=>row.results))
-const packBusy=ref(false),packError=ref('')
-async function downloadEventDayPack(){
+const packBusy=ref(false),packError=ref(''),resultsPackError=ref('')
+async function downloadCompetitionPack(kind:'event-day'|'results'='event-day'){
+ const failure=kind==='results'?resultsPackError:packError
+ const label=kind==='results'?'results pack':'Event Day pack'
  const competition=overviewTarget.value
  if(!competition||packBusy.value)return
  packBusy.value=true
- packError.value=''
+ failure.value=''
  try{
   const {data:{session}}=await db.auth.getSession()
-  if(!session)throw new Error('Sign in to download the Event Day pack.')
+  if(!session)throw new Error('Sign in to download the '+label+'.')
   const response=await fetch('/api/schools/event-day-pack',{
    method:'POST',
    headers:{Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
-   body:JSON.stringify({competition:competition.id}),
+   body:JSON.stringify({competition:competition.id,...(kind==='results'?{kind}:{})}),
   })
   if(!response.ok){
    const detail=await response.json().catch(()=>null)
-   throw new Error(detail?.statusMessage||'Unable to download the Event Day pack.')
+   throw new Error(detail?.statusMessage||'Unable to download the '+label+'.')
   }
   const url=URL.createObjectURL(await response.blob())
   const link=document.createElement('a')
   link.href=url
-  link.download=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1]||'event-day-pack.pdf'
+  link.download=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1]||kind+'-pack.pdf'
   document.body.appendChild(link)
   link.click()
   link.remove()
   setTimeout(()=>URL.revokeObjectURL(url),30_000)
  }catch(e:any){
-  if(overviewTarget.value?.id===competition.id)packError.value=e.message||'Unable to download the Event Day pack.'
+  if(overviewTarget.value?.id===competition.id)failure.value=e.message||'Unable to download the '+label+'.'
  }finally{packBusy.value=false}
 }
 const canReviewScorers=computed(()=>['school_admin','platform_admin'].includes(schoolRole.value))
@@ -86,6 +88,7 @@ async function overviewPages(query:()=>any){
 async function openOverview(c:Competition, reviewOnly=false){
  const request=++overviewRequest
  packError.value=''
+ resultsPackError.value=''
  overviewTarget.value=c;overviewLoading.value=true;overviewError.value='';overviewRows.value=[];overviewStandingError.value='';overviewHouse.value=[];overviewIndividual.value=[]
  try{
   await loadOverviewStandings(c,request)
@@ -627,7 +630,7 @@ watch(schoolId,()=>{overviewRequest++;overviewTarget.value=null;confirmSave.valu
  <div v-if="overviewTarget&&!dialog" class="fixed inset-0 z-[45] grid place-items-center bg-black/70 p-4"><section role="dialog" aria-modal="true" aria-label="Competition dashboard" class="max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-[var(--surface)] p-6 text-[var(--ink)] space-y-5"><header class="flex justify-between gap-3"><div><h2 class="text-2xl font-bold">{{overviewTarget.name}}</h2><p class="text-sm text-[var(--muted)]">{{sportName(overviewTarget.sport_id)}} · {{overviewTarget.school_year}} · {{overviewTarget.starts_on||'Date not set'}}</p><p class="capitalize font-semibold">{{overviewTarget.status}}</p></div><div class="flex gap-2 items-start"><button type="button" :disabled="overviewLoading" class="rounded-lg border p-2" @click="openOverview(overviewTarget)">Refresh</button><button type="button" aria-label="Close dashboard" class="rounded-lg border p-2" @click="overviewTarget=null">✕</button></div></header><div class="flex flex-wrap gap-2"><button class="rounded-lg border px-3 py-2" @click="openEvents(overviewTarget);overviewTarget=null">Manage events</button><button class="rounded-lg border px-3 py-2" @click="registrationTarget=overviewTarget;overviewTarget=null">Registrations</button><button class="rounded-lg border px-3 py-2" @click="openScoring(overviewTarget);overviewTarget=null">Scoring settings</button><NuxtLink v-if="overviewTarget.status==='active'" :to="{path:'/school/race-day',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Event Day</NuxtLink><span v-else class="rounded-lg border px-3 py-2 opacity-50" title="Available when competition is active">Event Day</span><NuxtLink :to="{path:'/school/results',query:{competition:overviewTarget.id}}" class="rounded-lg border px-3 py-2">Results</NuxtLink></div><p v-if="overviewLoading">Loading competition statistics…</p><p v-else-if="overviewError" role="alert" class="text-red-600">{{overviewError}}</p><template v-else><div class="grid grid-cols-2 gap-3 md:grid-cols-3"><div v-for="m in overviewMetrics" :key="m.label" class="rounded-xl border border-[var(--border)] p-4"><p class="text-sm text-[var(--muted)]">{{m.label}}</p><p class="text-3xl font-bold">{{m.value}}</p></div></div><section class="rounded-xl border border-[var(--border)] p-4 space-y-3">
  <div class="flex flex-wrap items-center justify-between gap-3">
   <h3 class="font-bold">Event Day readiness</h3>
-  <button v-if="canReviewScorers&&overviewRows.length" type="button" :disabled="packBusy" class="rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50" @click="downloadEventDayPack">{{packBusy?'Preparing PDF…':'Download Event Day pack (PDF)'}}</button>
+  <button v-if="canReviewScorers&&overviewRows.length" type="button" :disabled="packBusy" class="rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50" @click="downloadCompetitionPack()">{{packBusy?'Preparing PDF…':'Download Event Day pack (PDF)'}}</button>
  </div>
  <p v-if="packError" role="alert" class="text-sm text-red-600">{{packError}}</p>
  <p v-if="!overviewRows.length" class="text-sm">Add events to build the running order.</p>
@@ -652,7 +655,11 @@ watch(schoolId,()=>{overviewRequest++;overviewTarget.value=null;confirmSave.valu
  </details>
 </section>
 <section v-if="['active','completed'].includes(overviewTarget.status)" class="rounded-xl border border-[var(--border)] p-4 space-y-3">
- <h3 class="font-bold">Results reconciliation</h3>
+ <div class="flex flex-wrap items-center justify-between gap-3">
+  <h3 class="font-bold">Results reconciliation</h3>
+  <button v-if="canReviewScorers&&overviewRows.length" type="button" :disabled="packBusy" class="rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50" @click="downloadCompetitionPack('results')">Download results pack (PDF)</button>
+ </div>
+ <p v-if="resultsPackError" role="alert" class="text-sm text-red-600">{{resultsPackError}}</p>
  <p class="text-sm">{{overviewPendingResults.length ? overviewPendingResults.length+' events need final results reviewed.' : 'No outstanding finals for events with entries.'}}</p>
  <ul v-if="overviewPendingResults.length" class="space-y-2 text-sm">
   <li v-for="row in overviewPendingResults" :key="row.id"><strong>{{row.name}} · {{row.group}} · {{row.division}}</strong> — {{row.results}}</li>
