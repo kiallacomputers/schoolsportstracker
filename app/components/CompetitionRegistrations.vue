@@ -2,6 +2,7 @@
 const props=withDefaults(defineProps<{initialCompetitionId?:string}>(),{initialCompetitionId:''})
 const db=useSupabaseClient()
 const {schoolId}=useSchool()
+const {has}=useSchoolPermissions()
 const competitions=ref<any[]>([]),events=ref<any[]>([]),entries=ref<any[]>([]),houses=ref<any[]>([])
 const competitionId=ref(''),eventId=ref('')
 const loading=ref(false),error=ref(''),notice=ref('')
@@ -10,6 +11,72 @@ const studentName=(id:string)=>{const s=students.value.find(v=>v.id===id);return
 const entryMembers=(id:string)=>participants.value.filter(p=>p.entry_id===id).sort((a,b)=>(a.leg_order||0)-(b.leg_order||0)).map(p=>studentName(p.student_id))
 const entryName=(e:any)=>e?(e.team_name||entryMembers(e.id).join(', ')||'Entry '+e.id.slice(0,8)):'Unknown entry'
 const competitionSettings=computed(()=>competitions.value.find(c=>c.id===competitionId.value))
+const registrationWindow = reactive({ opens: '', closes: '' })
+const windowBusy = ref(false)
+const windowError = ref('')
+const windowNotice = ref('')
+const deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+const canEditWindow = computed(() => {
+ const competition = competitionSettings.value
+ return competition?.competition_type === 'intra_school'
+  && ['draft', 'registration'].includes(competition.status)
+  && has('competitions.manage')
+})
+
+function localDateTime(value: string | null | undefined) {
+ if (!value) return ''
+ const date = new Date(value)
+ const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+ return local.toISOString().slice(0, 16)
+}
+
+watch(competitionSettings, competition => {
+ registrationWindow.opens = localDateTime(competition?.registration_opens_at)
+ registrationWindow.closes = localDateTime(competition?.registration_closes_at)
+ windowError.value = ''
+ windowNotice.value = ''
+})
+
+async function saveRegistrationWindow() {
+ const competition = competitionSettings.value
+ if (!competition || !canEditWindow.value || windowBusy.value) return
+ windowError.value = ''
+ windowNotice.value = ''
+ const opens = registrationWindow.opens
+ const closes = registrationWindow.closes
+ if ([opens, closes].some(value => value && (!Number.isFinite(new Date(value).getTime()) || localDateTime(value) !== value))) {
+  windowError.value = 'Enter valid opening and closing times for your time zone.'
+  return
+ }
+
+ const opensAt = opens === localDateTime(competition.registration_opens_at)
+  ? competition.registration_opens_at : opens ? new Date(opens).toISOString() : null
+ const closesAt = closes === localDateTime(competition.registration_closes_at)
+  ? competition.registration_closes_at : closes ? new Date(closes).toISOString() : null
+ if (opensAt && closesAt && new Date(opensAt) >= new Date(closesAt)) {
+  windowError.value = 'Closing time must be after opening time.'
+  return
+ }
+
+ windowBusy.value = true
+ try {
+  const { data, error: updateError } = await db.from('competitions')
+   .update({ registration_opens_at: opensAt, registration_closes_at: closesAt })
+   .eq('id', competition.id)
+   .eq('organiser_school_id', schoolId.value)
+   .in('status', ['draft', 'registration'])
+   .select('registration_opens_at,registration_closes_at')
+   .single()
+  if (updateError) throw updateError
+  Object.assign(competition, data)
+  if (competitionSettings.value?.id === competition.id) windowNotice.value = 'Student registration window saved.'
+ } catch (error: any) {
+  if (competitionSettings.value?.id === competition.id) windowError.value = error.message || 'Unable to save the registration window.'
+ } finally {
+  windowBusy.value = false
+ }
+}
+
 function studentEligibility(student:any):string[]{
  const issues:string[]=[]
  const c=competitionSettings.value,e=selectedEvent.value
@@ -159,7 +226,7 @@ async function loadCompetitions(){
  loading.value=true
  try{
   const [c,h]=await Promise.all([
-   db.from('competitions').select('id,name,status,organiser_school_id,school_year,age_cutoff_mode,age_cutoff_date,max_events_per_student').eq('organiser_school_id',schoolId.value),
+   db.from('competitions').select('id,name,status,competition_type,organiser_school_id,school_year,age_cutoff_mode,age_cutoff_date,max_events_per_student,registration_opens_at,registration_closes_at').eq('organiser_school_id',schoolId.value),
    db.from('school_houses').select('id,name,colour').eq('school_id',schoolId.value)
   ])
   if(c.error||h.error)throw c.error||h.error
@@ -201,6 +268,23 @@ watch(schoolId,loadCompetitions,{immediate:true})
 <label class="text-sm font-semibold">Competition<select v-model="competitionId" class="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3" @change="loadEvents"><option value="">Choose competition</option><option v-for="c in competitions" :key="c.id" :value="c.id">{{c.name}} · {{c.status}}</option></select></label>
 <label v-if="competitionId" class="text-sm font-semibold">Event<select v-model="eventId" class="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3" @change="loadEntries"><option value="">Choose event</option><option v-for="e in events" :key="e.id" :value="e.id">{{eventLabel(e)}}</option></select></label>
 </div><p v-if="competitionId&&!canRegister" class="mt-3 text-sm text-amber-700">Registrations are locked while the competition is {{competitionSettings?.status}}. Only competitions in Registrations can be edited.</p><p v-if="loading" class="mt-3 text-sm">Loading…</p></UiPanel>
+<UiPanel v-if="canEditWindow">
+ <form class="space-y-3" @submit.prevent="saveRegistrationWindow">
+  <h2 class="text-lg font-bold">Student registration window</h2>
+  <p class="text-sm text-[var(--muted)]">Students can sign up while the competition is in Registrations. Leave either time blank for no opening or closing limit. Times use your device’s time zone ({{ deviceTimeZone }}).</p>
+  <div class="grid gap-3 sm:grid-cols-2">
+   <label class="text-sm font-semibold">Opens
+    <input v-model="registrationWindow.opens" type="datetime-local" :disabled="windowBusy" class="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-2">
+   </label>
+   <label class="text-sm font-semibold">Closes
+    <input v-model="registrationWindow.closes" type="datetime-local" :disabled="windowBusy" class="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-2">
+   </label>
+  </div>
+  <p v-if="windowError" role="alert" class="text-sm text-red-600">{{ windowError }}</p>
+  <p v-if="windowNotice" role="status" class="text-sm text-green-700">{{ windowNotice }}</p>
+  <button type="submit" :disabled="windowBusy" class="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{{ windowBusy ? 'Saving…' : 'Save registration window' }}</button>
+ </form>
+</UiPanel>
 <UiPanel v-if="eventId"><div class="mb-3 flex flex-wrap items-center justify-between gap-3"><h2 class="text-lg font-bold">Registered competitors ({{entries.length}})</h2><button v-if="canRegister" type="button" class="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white" @click="openEntry()">+ Register {{selectedEvent?.is_team?'team':'students'}}</button></div>
 <p v-if="!entries.length" class="text-sm text-[var(--muted)]">No registrations for this event.</p>
 <div v-for="e in entries" :key="e.id" class="flex items-center justify-between gap-2 border-b border-[var(--border)] py-2"><div><strong>{{entryName(e)}}</strong><p class="text-xs text-[var(--muted)]">{{houseName(e.house_id)}}</p></div><button v-if="canRegister" type="button" class="rounded-lg border border-[var(--border)] px-3 py-1.5 text-blue-500" :aria-label="'Edit '+entryName(e)" @click="openEntry(e)">✎</button><button v-else-if="canCorrect" type="button" class="rounded-lg border px-3 py-1.5 text-blue-500" @click="openCorrection(e)">Replace competitor</button></div></UiPanel>
