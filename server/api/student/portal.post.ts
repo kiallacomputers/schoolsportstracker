@@ -79,5 +79,9 @@ export default defineEventHandler(async (event) => {
   if (action === 'logout') deleteCookie(event, cookieName, cookieOptions)
   if (!data) throw createError({ statusCode: 401, statusMessage: 'Your student session has expired' })
   if (data.error) throw createError({ statusCode: 409, statusMessage: data.error })
+  if (action === 'view') {
+    const records = await rpc<unknown[]>('student_portal_records', { p_session: digestSession(token) })
+    return { ...data, records }
+  }
   return data
 })

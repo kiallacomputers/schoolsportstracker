@@ -3,7 +3,8 @@ useHead({ title: 'Student Login | School Sports Tracker' })
 
 type PortalEvent = { id: string; competition: string; name: string; date: string; group: string; division: string; registered: boolean; open: boolean; full: boolean }
 type Result = { id: string; competition: string; name: string; round: string; date: string | null; measurement: string; status: string; value: number | null; place: number | null }
-type Portal = { profile: { name: string; school: string; yearLevel: string | null; house: string | null }; events: PortalEvent[]; results: Result[] }
+type HeldRecord = { id: string; name: string; group: string; division: string; scope: string; measurement: string; value: number; date: string | null; current: boolean; replacement: { holder: string; value: number; date: string | null; beaten: boolean } | null }
+type Portal = { profile: { name: string; school: string; yearLevel: string | null; house: string | null }; events: PortalEvent[]; results: Result[]; records: HeldRecord[] }
 const sections = ['My Profile', 'My Results', 'Event Registration'] as const
 const section = ref<typeof sections[number]>('My Profile')
 const portal = ref<Portal>()
@@ -25,14 +26,18 @@ function dateLabel(value: string | null) {
 
 function performance(result: Result) {
   if (result.status !== 'valid') return result.status.toUpperCase()
-  if (result.value === null) return '—'
-  if (result.measurement === 'distance_mm') return (result.value / 1000).toFixed(3) + ' m'
-  if (['time_ms', 'duration_ms'].includes(result.measurement)) {
-    const hundredths = Math.floor(result.value / 10)
+  return formatPerformance(result.measurement, result.value)
+}
+
+function formatPerformance(measurement: string, value: number | null) {
+  if (value === null) return '—'
+  if (measurement === 'distance_mm') return (value / 1000).toFixed(3) + ' m'
+  if (['time_ms', 'duration_ms'].includes(measurement)) {
+    const hundredths = Math.floor(value / 10)
     const seconds = Math.floor(hundredths / 100)
     return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ':' + String(hundredths % 100).padStart(2, '0')
   }
-  return String(result.value)
+  return String(value)
 }
 
 async function act(action: string, eventId?: string) {
@@ -56,7 +61,8 @@ async function act(action: string, eventId?: string) {
       email.value = ''
       section.value = 'My Profile'
     } else if (eventId) {
-      portal.value = await request<Portal>({ action, eventId })
+      const records = portal.value?.records ?? []
+      portal.value = { ...await request<Omit<Portal, 'records'>>({ action, eventId }), records }
       notice.value = action === 'register' ? 'Registration confirmed.' : 'Registration withdrawn.'
     }
   } catch (failure: any) {
@@ -116,6 +122,19 @@ onMounted(async () => {
           <dt class="font-semibold">House</dt><dd>{{ portal.profile.house || 'Unassigned' }}</dd>
         </dl>
         <template v-else-if="section === 'My Results'">
+          <section aria-label="My records" class="rounded-xl border border-slate-200 p-4">
+            <h3 class="font-bold">My Records</h3>
+            <p v-if="!portal.records.length" class="mt-2 text-sm text-slate-600">You have no verified records linked to your results.</p>
+            <ul v-else class="divide-y divide-slate-200">
+              <li v-for="record in portal.records" :key="record.id" class="space-y-1 py-3">
+                <p><strong>{{ record.name }}</strong><span v-if="record.group"> · {{ record.group }}</span><span v-if="record.division"> · {{ record.division }}</span></p>
+                <p class="text-sm">{{ record.scope === 'ISR' ? 'Inter-school record' : 'School record' }} · {{ formatPerformance(record.measurement, record.value) }}<span v-if="record.date"> · {{ dateLabel(record.date) }}</span></p>
+                <p v-if="record.current" class="text-sm font-semibold text-emerald-800">Current record</p>
+                <p v-else-if="record.replacement" class="text-sm text-slate-700">{{ record.replacement.beaten ? 'Beaten by' : 'Replaced by' }} {{ record.replacement.holder }} · {{ formatPerformance(record.measurement, record.replacement.value) }}<span v-if="record.replacement.date"> · {{ dateLabel(record.replacement.date) }}</span></p>
+                <p v-else class="text-sm text-slate-700">Former record</p>
+              </li>
+            </ul>
+          </section>
           <p v-if="!portal.results.length" class="text-sm text-slate-600">You have no published results yet.</p>
           <ul v-else class="divide-y divide-slate-200">
             <li v-for="result in portal.results" :key="result.id" class="flex flex-wrap items-start justify-between gap-2 py-3">
