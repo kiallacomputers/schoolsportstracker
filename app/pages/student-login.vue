@@ -5,7 +5,7 @@ type PortalEvent = { id: string; competition: string; name: string; date: string
 type Result = { id: string; competition: string; name: string; round: string; date: string | null; measurement: string; status: string; value: number | null; place: number | null }
 type HeldRecord = { id: string; name: string; group: string; division: string; scope: string; measurement: string; value: number; date: string | null; current: boolean; replacement: { holder: string; value: number; date: string | null; beaten: boolean } | null }
 type Portal = { profile: { name: string; school: string; yearLevel: string | null; house: string | null }; events: PortalEvent[]; results: Result[]; records: HeldRecord[] }
-const sections = ['My Profile', 'My Results', 'Event Registration'] as const
+const sections = ['My Profile', 'My Results', 'My Records', 'Event Registration'] as const
 const section = ref<typeof sections[number]>('My Profile')
 const portal = ref<Portal>()
 const email = ref('')
@@ -121,9 +121,8 @@ onMounted(async () => {
           <dt class="font-semibold">Year level</dt><dd>{{ portal.profile.yearLevel || 'Unavailable' }}</dd>
           <dt class="font-semibold">House</dt><dd>{{ portal.profile.house || 'Unassigned' }}</dd>
         </dl>
-        <template v-else-if="section === 'My Results'">
+        <template v-else-if="section === 'My Records'">
           <section aria-label="My records" class="rounded-xl border border-slate-200 p-4">
-            <h3 class="font-bold">My Records</h3>
             <p v-if="!portal.records.length" class="mt-2 text-sm text-slate-600">You have no verified records linked to your results.</p>
             <ul v-else class="divide-y divide-slate-200">
               <li v-for="record in portal.records" :key="record.id" class="space-y-1 py-3">
@@ -135,6 +134,8 @@ onMounted(async () => {
               </li>
             </ul>
           </section>
+        </template>
+        <template v-else-if="section === 'My Results'">
           <p v-if="!portal.results.length" class="text-sm text-slate-600">You have no published results yet.</p>
           <ul v-else class="divide-y divide-slate-200">
             <li v-for="result in portal.results" :key="result.id" class="flex flex-wrap items-start justify-between gap-2 py-3">
