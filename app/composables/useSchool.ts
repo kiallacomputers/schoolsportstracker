@@ -1,4 +1,4 @@
-type School = {id:string;name:string}
+type School = {id:string;name:string;logo_path:string|null}
 const schoolOptions = ref<School[]>([])
 const schoolId = ref('')
 const platformAdmin = ref(false)
@@ -21,14 +21,14 @@ export function useSchool() {
     platformAdmin.value = admin === true
     membershipRoles.value={}
     if(platformAdmin.value) {
-      const {data,error}=await db.from('schools').select('id,name').order('name')
+      const {data,error}=await db.from('schools').select('id,name,logo_path').order('name')
       if(error) throw error
       schoolOptions.value=data||[]
     } else {
-      const {data,error}=await db.from('school_memberships').select('school_id,role,schools(name)').eq('user_id',user.id)
+      const {data,error}=await db.from('school_memberships').select('school_id,role,schools(name,logo_path)').eq('user_id',user.id)
       if(error) throw error
       const memberships=(data||[]).filter((m:any)=>['teacher','school_admin'].includes(m.role))
-      schoolOptions.value=memberships.map((m:any)=>({id:m.school_id,name:m.schools?.name||'School'}))
+      schoolOptions.value=memberships.map((m:any)=>({id:m.school_id,name:m.schools?.name||'School',logo_path:m.schools?.logo_path??null}))
       membershipRoles.value=Object.fromEntries(memberships.map((m:any)=>[m.school_id,m.role]))
     }
     if(!schoolOptions.value.some(s=>s.id===schoolId.value)) schoolId.value=schoolOptions.value[0]?.id||''
