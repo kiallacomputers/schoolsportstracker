@@ -34,7 +34,7 @@ async function load() {
     ])
     if (destination.error) throw destination.error
     if (request !== revision) return
-    const levels = students.filter(row => row.students?.is_active).map(row => row.year_level.trim().replace(/^Year\s+/i, ''))
+    const levels = students.filter(row => row.students?.is_active).map(row => (row.year_level ?? '').trim().replace(/^Year\s+/i, ''))
     preview.value = {
       promoted: levels.filter(level => /^(7|8|9|10|11)$/.test(level)).length,
       graduated: levels.filter(level => level === '12').length,
@@ -49,7 +49,7 @@ async function load() {
 }
 
 async function loadPreviewRows(school: string, year: number) {
-  const rows: { year_level: string; students: { is_active: boolean } | null }[] = []
+  const rows: { year_level: string | null; students: { is_active: boolean } | null }[] = []
   const pageSize = 500
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await db.from('student_enrolments').select('year_level,students(is_active)')
