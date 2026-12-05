@@ -16,6 +16,7 @@ const title = computed(() => schoolOptions.value.find(s => s.id === schoolId.val
     </div>
     <div class="flex min-w-0 shrink-0 items-center gap-3">
       <span v-if="user?.email" class="hidden max-w-[240px] truncate text-sm font-medium text-[var(--muted)] sm:block" :title="user.email">{{ user.email }}</span>
+      <StaffHelpWindow />
       <LayoutThemeButton />
     </div>
   </header>

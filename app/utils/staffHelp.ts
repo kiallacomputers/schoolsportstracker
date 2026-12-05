@@ -1,0 +1,120 @@
+type StaffHelp = {
+  title: string
+  steps: readonly string[]
+  note?: string
+}
+
+const registrationHelp: StaffHelp = {
+  title: 'Registrations',
+  steps: [
+    'Select the competition and check that you are working with the right school.',
+    'Review the students entered in each event. Add or review entries using the controls available to you.',
+    'Check age groups, divisions and entry limits before the competition moves to Event Day.',
+  ],
+  note: 'If you cannot edit an entry, check the competition stage or ask a School Administrator to review your access.',
+}
+
+export const staffHelpByPath: Readonly<Partial<Record<string, StaffHelp>>> = {
+  '/dashboard': {
+    title: 'Overview',
+    steps: [
+      'Choose your active school in the workspace menu if you work with more than one school.',
+      'Open a recent competition to resume work, or use the menu to open the student, staff or house directory.',
+      'For an event, start in Competitions, check Registrations, enter scores on Event Day, then review Results.',
+    ],
+  },
+  '/school/houses': {
+    title: 'Houses',
+    steps: [
+      'Select the school year to see the correct house rosters.',
+      'Open a house to view its details and the students assigned to it.',
+      'Use Add house or the edit control if you have permission, then verify the name and colour before saving.',
+    ],
+  },
+  '/school/staff': {
+    title: 'Staff',
+    steps: [
+      'Use the Staff directory to find a staff member and view their effective permissions.',
+      'If you manage staff, use Staff invitations to send an invitation to their school email address.',
+      'Review pending promotions and staff changes before approving or saving them.',
+    ],
+    note: 'Use Access Scopes to manage the permissions attached to a staff member’s duties.',
+  },
+  '/school/students': {
+    title: 'Students',
+    steps: [
+      'Select the school year, then use the search, year-level, house or status filters.',
+      'Open a student to review their details, or use Add student to create a record.',
+      'For a bulk import, use the student CSV controls and review the file before importing.',
+    ],
+  },
+  '/school/competitions': {
+    title: 'Competitions',
+    steps: [
+      'Open the competition you want to work on. Check its school year and current stage.',
+      'Use Manage events to check age groups and divisions. Use Manage event timetable to review dates and times.',
+      'Review Registrations and Event Day readiness before anyone starts entering scores.',
+      'After the event, use Results reconciliation and review the leaderboard before downloading a results pack.',
+    ],
+  },
+  '/school/registrations': registrationHelp,
+  '/school/entries': registrationHelp,
+  '/school/race-day': {
+    title: 'Event Day',
+    steps: [
+      'Select the competition and day, then use the running order to choose your event and round.',
+      'For races with heats, check the lane allocations, save the heat results and confirm the final lineup.',
+      'Enter times or field attempts with each participant’s status. Check for unsaved or incomplete rows.',
+      'Review placings and publish the results when they are ready to award points.',
+    ],
+  },
+  '/school/score-entry': {
+    title: 'Score Entry',
+    steps: [
+      'Check your school and the task at the top of the running order before scoring.',
+      'For a timed task, use Start and Stop, then Submit time. For a field task, enter each mark in metres and submit the attempt.',
+      'If results are waiting to sync, use Retry save and wait for confirmation before moving on.',
+    ],
+    note: 'Discard unsaved results removes the pending scores from this device. Use it only if the scores should be entered again.',
+  },
+  '/school/results': {
+    title: 'Results & Leaderboards',
+    steps: [
+      'Select a competition, event and round to see the published results.',
+      'Check the placings and performances, then review the House leaderboard and Individual championships.',
+      'If results are missing, check that the correct round was published on Event Day.',
+    ],
+  },
+  '/school/records': {
+    title: 'School Records',
+    steps: [
+      'Choose School Record or Inter-School Record, then select the event, age group and division.',
+      'Compare the verified record with published performances before confirming a replacement.',
+      'Use Enter historical record for a record you can verify, or download the CSV template for a bulk import.',
+    ],
+  },
+  '/school/historical-results': {
+    title: 'Historical Results',
+    steps: [
+      'Select the school that owns the results before choosing a historical results CSV.',
+      'Review the competition groups and row counts in the import preview, then import into the selected school.',
+      'Select an archived competition and filter by event to check the imported results.',
+    ],
+  },
+  '/school/rollover': {
+    title: 'Year Rollover',
+    steps: [
+      'Select the source school year and check the destination year.',
+      'Review the preview for continuing students, graduates and any skipped records before proceeding.',
+      'Type the destination year exactly as shown, then run the rollover when the preview is correct.',
+    ],
+  },
+  '/school/access-scopes': {
+    title: 'Access Scopes',
+    steps: [
+      'Review existing scopes before creating one for a new duty.',
+      'Open a scope and check its permissions. Select only the permissions staff need for that duty.',
+      'Use Assign scopes to staff to review assignments, then confirm you are working in the correct school before saving.',
+    ],
+  },
+}
