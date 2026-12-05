@@ -7,7 +7,7 @@ type Task = {
  entry: string; name: string; attempt: number
 }
 type Result = {
- p_school: string; p_event: string; p_kind: string; p_round: string | null; p_entry: string
+ p_submission?: string; p_school: string; p_event: string; p_kind: string; p_round: string | null; p_entry: string
  p_lane: number | null; p_round_label: string; p_value: number; p_attempt: number | null
 }
 
@@ -27,14 +27,90 @@ const stopped = ref(false)
 let started = 0
 let ticker: ReturnType<typeof setInterval> | undefined
 let storageKey = ''
+const offlineReady = ref(false)
+const preparing = ref(false)
+const online = ref(true)
+const sessionKey = 'sst-offline-score-session'
+const cacheLifetime = 12 * 60 * 60 * 1000
+const canDiscard = ref(false)
+const fieldInputStarted = computed(() => Object.values(marks.value).some(value => Boolean(value)))
+
+function sameTask(item: Task, result: Result) {
+ return item.event === result.p_event && item.entry === result.p_entry &&
+  item.round === result.p_round && item.kind === result.p_kind &&
+  (item.kind !== 'field' || item.attempt === result.p_attempt)
+}
+const visibleQueue = computed(() => queue.value.filter(item => !pending.value.some(result => sameTask(item, result))))
+function saveRoster() {
+ if (!offlineReady.value || !storageKey) return
+ sessionStorage.setItem(sessionKey, JSON.stringify({
+  key: storageKey, school: schoolId.value, tasks: queue.value, expires: Date.now() + cacheLifetime,
+ }))
+}
+async function prepareOffline() {
+ if (!online.value || preparing.value || !storageKey || !schoolId.value) return
+ if (!('serviceWorker' in navigator)) {
+  error.value = 'Offline reload is unavailable on this browser. Keep this page open while scoring.'
+  return
+ }
+ preparing.value = true
+ error.value = ''
+ try {
+  if (!await refreshQueue()) return
+  const registration = await navigator.serviceWorker.register('/score-entry-offline.js', { scope: '/school/score-entry' })
+  const worker = registration.active ?? await new Promise<ServiceWorker | null>(resolve => {
+   const installing = registration.installing ?? registration.waiting
+   if (!installing) { resolve(null); return }
+   const timer = setTimeout(() => { installing.removeEventListener('statechange', changed); resolve(null) }, 15000)
+   function changed() {
+    if (installing?.state !== 'activated' && installing?.state !== 'redundant') return
+    clearTimeout(timer)
+    installing.removeEventListener('statechange', changed)
+    resolve(installing.state === 'activated' ? installing : null)
+   }
+   installing.addEventListener('statechange', changed)
+   changed()
+  })
+  if (!worker) throw new Error('Offline preparation is unavailable.')
+  const assets = performance.getEntriesByType('resource').map(entry => entry.name)
+  const ready = await new Promise<boolean>(resolve => {
+   const channel = new MessageChannel()
+   const timeout = setTimeout(() => { channel.port1.close(); resolve(false) }, 20000)
+   channel.port1.onmessage = event => {
+    clearTimeout(timeout)
+    channel.port1.close()
+    resolve(event.data?.ready === true)
+   }
+   worker.postMessage({ type: 'prepare-score-entry', assets }, [channel.port2])
+  })
+  if (!ready) throw new Error('Offline preparation failed. Keep this page open or try again online.')
+  offlineReady.value = true
+  saveRoster()
+  notice.value = 'Offline scoring is ready in this tab for 12 hours.'
+ } catch (failure) {
+  offlineReady.value = false
+  error.value = failure instanceof Error ? failure.message : 'Offline preparation failed.'
+ } finally {
+  preparing.value = false
+ }
+}
+function updateConnection() {
+ online.value = navigator.onLine
+ if (online.value) void retry()
+}
+function restorePending() {
+ const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
+ pending.value = Array.isArray(saved) ? saved : saved?.p_entry ? [saved] : []
+}
+
 
 const admin = computed(() => ['platform_admin', 'school_admin'].includes(schoolRole.value))
-const busy = computed(() => loading.value || saving.value || pending.value.length > 0)
-const task = computed(() => queue.value[0])
+const busy = computed(() => loading.value || preparing.value)
+const task = computed(() => visibleQueue.value[0])
 const fieldTasks = computed(() => {
  const first = task.value
  if (!first || first.kind !== 'field') return []
- return queue.value.filter(item => item.event === first.event && item.round === first.round && item.attempt === first.attempt)
+ return visibleQueue.value.filter(item => item.event === first.event && item.round === first.round && item.attempt === first.attempt)
 })
 const clock = computed(() => {
  const hundredths = Math.floor(elapsed.value / 10)
@@ -46,6 +122,7 @@ const inputClass = 'min-h-12 rounded-lg border border-slate-300 px-3'
 const primaryClass = 'min-h-14 rounded-lg bg-blue-700 px-4 font-bold text-white disabled:opacity-50'
 
 async function refreshQueue() {
+ if (!online.value) return false
  loading.value = true
  error.value = ''
  try {
@@ -53,8 +130,11 @@ async function refreshQueue() {
   if (failure) throw failure
   queue.value = (data ?? []) as Task[]
   resetInputs()
+  saveRoster()
+  return true
  } catch (failure: any) {
   error.value = failure.message || 'Could not load the running order.'
+  return false
  } finally {
   loading.value = false
  }
@@ -81,22 +161,31 @@ function stop() {
 }
 function payload(item: Task, value: number): Result {
  return {
-  p_school: schoolId.value, p_event: item.event, p_kind: item.kind, p_round: item.round,
+  p_submission: crypto.randomUUID(), p_school: schoolId.value, p_event: item.event, p_kind: item.kind, p_round: item.round,
   p_entry: item.entry, p_lane: item.lane, p_round_label: item.roundLabel,
   p_value: value, p_attempt: item.kind === 'field' ? item.attempt : null,
  }
 }
-function persistPending() {
+function persistPending(next: Result[]) {
  try {
-  if (pending.value.length) localStorage.setItem(storageKey, JSON.stringify(pending.value))
+  if (next.length) localStorage.setItem(storageKey, JSON.stringify(next))
   else localStorage.removeItem(storageKey)
- } catch {}
+  pending.value = next
+  return true
+ } catch {
+  error.value = 'This device could not store the pending results. Keep the score on screen and retry.'
+  return false
+ }
+}
+function enqueue(results: Result[]) {
+ if (!storageKey || !persistPending([...pending.value, ...results])) return
+ resetInputs()
+ notice.value = online.value ? '' : 'Saved on this device. It will sync when you reconnect.'
+ void retry()
 }
 function submitTime() {
  if (busy.value || !task.value || !stopped.value) return
- pending.value = [payload(task.value, elapsed.value)]
- persistPending()
- void retry()
+ enqueue([payload(task.value, elapsed.value)])
 }
 function submitAttempt() {
  if (busy.value || !fieldTasks.value.length) return
@@ -105,44 +194,71 @@ function submitAttempt() {
   error.value = 'Enter a valid distance for each competitor.'
   return
  }
- pending.value = results
- persistPending()
- void retry()
+ enqueue(results)
 }
 async function retry() {
- if (saving.value || !pending.value.length) return
+ if (!online.value || saving.value || !pending.value.length) return
  saving.value = true
- notice.value = ''
  error.value = ''
+ let conflict = false
+ canDiscard.value = false
  try {
-  for (const result of pending.value) {
-   const { error: failure } = await db.rpc('scorer_save', result)
-   if (failure) throw failure
-   pending.value = pending.value.slice(1)
-   persistPending()
+  while (pending.value.length) {
+   const result = pending.value[0]!
+   const { error: failure } = await db.rpc(result.p_submission ? 'scorer_submit_once' : 'scorer_save', result)
+   if (failure) {
+    conflict = ['42501', '22023', 'P0001'].includes(failure.code)
+    throw failure
+   }
+   queue.value = queue.value.filter(item => !sameTask(item, result))
+   saveRoster()
+   if (!persistPending(pending.value.slice(1))) return
   }
-  await refreshQueue()
+  if (!running.value && !stopped.value && !Object.keys(marks.value).length) await refreshQueue()
   notice.value = 'Results saved.'
  } catch (failure: any) {
-  error.value = failure.message || 'Could not save. Retry when you have a connection.'
+  canDiscard.value = conflict
+  error.value = conflict
+   ? 'A pending result needs review. ' + (failure.message || 'Check with the results official.')
+   : failure.message || 'Could not save. Retry when you have a connection.'
  } finally {
   saving.value = false
  }
 }
 function discardPending() {
- if (!window.confirm('Discard the remaining unsaved results on this device?')) return
- pending.value = []
- persistPending()
- void refreshQueue()
+ if (!window.confirm('Remove the first pending result after it has been reviewed?')) return
+ if (!persistPending(pending.value.slice(1))) return
+ canDiscard.value = false
+ if (pending.value.length) void retry()
+ else void refreshQueue()
 }
 async function signOut() {
+ if (pending.value.length) return
+ sessionStorage.removeItem(sessionKey)
+ offlineReady.value = false
  await db.auth.signOut()
  await navigateTo('/login')
 }
 
 onMounted(async () => {
- window.addEventListener('online', retry)
+ online.value = navigator.onLine
+ window.addEventListener('online', updateConnection)
+ window.addEventListener('offline', updateConnection)
  try {
+  if (!online.value) {
+   const cached = JSON.parse(sessionStorage.getItem(sessionKey) || 'null')
+   if (!cached || cached.expires <= Date.now() ||
+       (typeof route.query.school === 'string' && route.query.school !== cached.school)) {
+    error.value = 'Open Score Entry online and prepare this school for offline use first.'
+    return
+   }
+   storageKey = cached.key
+   schoolId.value = cached.school
+   queue.value = cached.tasks
+   offlineReady.value = true
+   restorePending()
+   return
+  }
   if (!await load()) { await navigateTo('/login'); return }
   const requested = route.query.school
   if (typeof requested === 'string' && schoolOptions.value.some(school => school.id === requested)) schoolId.value = requested
@@ -151,8 +267,9 @@ onMounted(async () => {
   if (!user) { await navigateTo('/login'); return }
   storageKey = 'sst-scorer-pending:' + user.id
   try {
-   const saved = JSON.parse(localStorage.getItem(storageKey) || 'null')
-   pending.value = Array.isArray(saved) ? saved : saved?.p_entry ? [saved] : []
+   restorePending()
+   const cached = JSON.parse(sessionStorage.getItem(sessionKey) || 'null')
+   offlineReady.value = cached?.key === storageKey && cached.school === schoolId.value && cached.expires > Date.now()
   } catch {}
   await refreshQueue()
   if (pending.value.length && navigator.onLine) await retry()
@@ -162,7 +279,7 @@ onMounted(async () => {
   loading.value = false
  }
 })
-onBeforeUnmount(() => { clearInterval(ticker); window.removeEventListener('online', retry) })
+onBeforeUnmount(() => { clearInterval(ticker); window.removeEventListener('online', updateConnection); window.removeEventListener('offline', updateConnection) })
 </script>
 
 <template>
@@ -172,7 +289,7 @@ onBeforeUnmount(() => { clearInterval(ticker); window.removeEventListener('onlin
     <img src="/logo-sidebar.png" alt="School Sports Tracker" class="h-12 w-36 shrink-0 object-contain object-left sm:h-14 sm:w-48">
     <div class="flex items-center gap-4">
      <NuxtLink v-if="admin" :to="{path:'/school/race-day',query:{school:schoolId}}" class="underline">Event Day</NuxtLink>
-     <button type="button" class="min-h-11 underline" :disabled="running || saving" @click="signOut">Sign out</button>
+     <button type="button" class="min-h-11 underline" :disabled="running || saving || !online || pending.length > 0" @click="signOut">Sign out</button>
     </div>
    </div>
   </header>
@@ -182,16 +299,22 @@ onBeforeUnmount(() => { clearInterval(ticker); window.removeEventListener('onlin
     <StaffHelpWindow />
    </div>
    <label v-if="schoolOptions.length > 1" class="flex items-center gap-3 font-semibold">School
-    <select v-model="schoolId" :disabled="busy || running" :class="inputClass" @change="refreshQueue">
+    <select v-model="schoolId" :disabled="busy || running || stopped || fieldInputStarted || !online || pending.length > 0" :class="inputClass" @change="offlineReady=false; refreshQueue()">
      <option v-for="school in schoolOptions" :key="school.id" :value="school.id">{{ school.name }}</option>
     </select>
    </label>
+   <div class="flex flex-wrap items-center gap-3">
+    <span class="text-sm font-semibold">{{ online ? (offlineReady ? 'Offline scoring ready' : 'Online') : 'Offline' }}</span>
+    <button v-if="online" type="button" class="min-h-11 underline disabled:opacity-50" :disabled="busy || running || stopped || fieldInputStarted" @click="prepareOffline">
+     {{ preparing ? 'Preparing?' : 'Prepare offline scoring' }}
+    </button>
+   </div>
    <p v-if="notice" role="status" class="rounded-xl bg-emerald-100 p-3 text-emerald-900">{{ notice }}</p>
    <p v-if="error" role="alert" class="rounded-xl bg-red-100 p-3 text-red-900">{{ error }}</p>
    <section v-if="pending.length" class="space-y-2 rounded-xl border border-amber-400 bg-amber-50 p-4">
-    <p role="status">{{ saving ? 'Saving results…' : 'Results are waiting to sync from this device.' }}</p>
-    <button v-if="!saving" type="button" :class="primaryClass" @click="retry">Retry save</button>
-    <button v-if="!saving" type="button" class="ml-3 min-h-12 underline" @click="discardPending">Discard unsaved results</button>
+    <p role="status">{{ saving ? 'Saving results…' : pending.length + ' pending on this device' }}</p>
+    <button v-if="!saving && online" type="button" :class="primaryClass" @click="retry">Retry save</button>
+    <button v-if="!saving && canDiscard" type="button" class="ml-3 min-h-12 underline" @click="discardPending">Remove reviewed result</button>
    </section>
    <p v-if="loading" role="status">Loading the running order…</p>
    <p v-else-if="!task && !error" class="rounded-xl bg-white p-4">No results are waiting for entry today.</p>
@@ -223,7 +346,7 @@ onBeforeUnmount(() => { clearInterval(ticker); window.removeEventListener('onlin
      </div>
     </div>
    </section>
-   <button type="button" :disabled="busy || running" class="min-h-11 underline disabled:opacity-50" @click="refreshQueue">Refresh running order</button>
+   <button type="button" :disabled="busy || running || stopped || !online" class="min-h-11 underline disabled:opacity-50" @click="refreshQueue">Refresh running order</button>
   </main>
  </div>
 </template>

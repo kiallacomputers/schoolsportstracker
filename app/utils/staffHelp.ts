@@ -68,7 +68,7 @@ export const staffHelpByPath: Readonly<Partial<Record<string, StaffHelp>>> = {
       'Select the competition and day, then use the running order to choose your event and round.',
       'For races with heats, check the lane allocations, save the heat results and confirm the final lineup.',
       'Enter times or field attempts with each participant’s status. Check for unsaved or incomplete rows.',
-      'Review placings and publish the results when they are ready to award points.',
+      'Review placings and publish the results when they are ready to award points. Use Carnival Day to manage bib check-in and the live scoreboard.',
     ],
   },
   '/school/score-entry': {
@@ -76,9 +76,19 @@ export const staffHelpByPath: Readonly<Partial<Record<string, StaffHelp>>> = {
     steps: [
       'Check your school and the task at the top of the running order before scoring.',
       'For a timed task, use Start and Stop, then Submit time. For a field task, enter each mark in metres and submit the attempt.',
-      'If results are waiting to sync, use Retry save and wait for confirmation before moving on.',
+      'Before losing reception, select Prepare offline scoring and keep the same tab. Score normally offline, then reconnect and wait for the pending count to clear.',
     ],
-    note: 'Discard unsaved results removes the pending scores from this device. Use it only if the scores should be entered again.',
+    note: 'If a result needs review, contact the results official. Use Remove reviewed result only after they confirm what should be saved.',
+  },
+  '/school/carnival-day': {
+    title: 'Carnival Day',
+    steps: [
+      'Choose your competition and event. For marshalling, choose Present, Called, Ready or Absent, then scan a bib or select the student from the roster.',
+      'Open Passes beside a student to download their bib QR. The same bib works for their other events in this competition.',
+      'If you manage the carnival, enable the Live scoreboard and share its link or open it on a projector.',
+      'Use Create or replace family link in Passes to share a student?s schedule and results privately. Revoke it if it is sent to the wrong person.',
+    ],
+    note: 'A family link is valid for seven days. Hiding the scoreboard also hides family views.',
   },
   '/school/results': {
     title: 'Results & Leaderboards',
