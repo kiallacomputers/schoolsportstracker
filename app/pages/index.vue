@@ -27,9 +27,8 @@ const workflow = [
     <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-white focus:px-4 focus:py-2">Skip to content</a>
     <header class="relative z-10 border-b border-slate-200 bg-white">
       <div class="mx-auto flex min-h-[76px] max-w-7xl items-center justify-between gap-5 px-5 sm:px-8">
-        <NuxtLink to="/" aria-label="School Sports Tracker home" class="flex shrink-0 items-center gap-3">
-          <span aria-hidden="true" class="brand-mark">ST</span>
-          <span class="text-[15px] font-bold tracking-tight text-slate-900">School Sports Tracker</span>
+        <NuxtLink to="/" aria-label="School Sports Tracker home" class="shrink-0">
+          <img src="/logo-sidebar.png" alt="School Sports Tracker" width="1983" height="793" class="h-auto w-40 sm:w-52">
         </NuxtLink>
         <nav class="hidden items-center gap-6 xl:flex" aria-label="Main navigation">
           <a v-for="link in navigation" :key="link.href" :href="link.href" class="nav-link">{{ link.label }}</a>
@@ -129,18 +128,6 @@ const workflow = [
 </template>
 
 <style scoped>
-.brand-mark {
-  display: grid;
-  width: 2.35rem;
-  height: 2.35rem;
-  place-items: center;
-  border-radius: 0.45rem;
-  background: #101f30;
-  color: white;
-  font-size: 0.8rem;
-  font-weight: 750;
-  letter-spacing: -0.05em;
-}
 .nav-link {
   color: #334155;
   font-size: 0.875rem;
