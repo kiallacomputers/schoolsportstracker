@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 useSeoMeta({
   title: 'School Sports Tracker | School carnival management',
   description: 'Manage school athletics, swimming and cross-country carnivals, from student registrations and event schedules to scoring and published results.',
@@ -39,9 +39,11 @@ const workflow = [
           <NuxtLink to="/student-login" class="nav-link">Student login</NuxtLink>
           <NuxtLink to="/request-school" class="public-button public-button-primary">Register your school</NuxtLink>
         </div>
-        <button type="button" class="public-button public-button-outline lg:hidden" :aria-expanded="menuOpen" aria-controls="mobile-navigation" @click="menuOpen = !menuOpen" @keydown.esc="menuOpen = false">
-          {{ menuOpen ? 'Close menu' : 'Menu' }}
-        </button>
+        <div class="lg:hidden">
+          <button type="button" class="public-button public-button-outline" :aria-expanded="menuOpen" aria-controls="mobile-navigation" @click="menuOpen = !menuOpen" @keydown.esc="menuOpen = false">
+            {{ menuOpen ? 'Close menu' : 'Menu' }}
+          </button>
+        </div>
       </div>
       <nav v-show="menuOpen" id="mobile-navigation" class="border-t border-slate-200 px-5 py-4 lg:hidden" aria-label="Mobile navigation" @keydown.esc="menuOpen = false">
         <div class="mx-auto grid max-w-7xl gap-1">
@@ -71,7 +73,7 @@ const workflow = [
           <figure class="min-w-0 overflow-hidden rounded-lg bg-slate-800">
             <img
               src="https://images.unsplash.com/photo-1461896836934-ffe607ba8211?auto=format&amp;fit=crop&amp;w=1200&amp;q=85"
-              alt="Athletes competing on a running track"
+              alt="A relay runner at the starting blocks"
               class="aspect-[4/3] w-full object-cover sm:aspect-[16/10] lg:aspect-[5/4]"
               width="1200"
               height="960"
