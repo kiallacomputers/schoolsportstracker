@@ -2,7 +2,7 @@
 import { featureCatalogue, featurePlans } from '~/utils/featureCatalogue'
 
 useSeoMeta({
-  title: 'Features and proposed plans | School Sports Tracker',
+  title: 'Features & Pricing | School Sports Tracker',
   description: 'Explore School Sports Tracker features for competition planning, event day, results and district meets, and compare proposed school plans.',
 })
 
@@ -20,11 +20,10 @@ function includesFeature(plan: Plan, firstPlan: Plan) {
     <main>
       <section class="border-b border-[#e4eaf2] bg-[#f3f7fd]">
         <div class="mx-auto max-w-7xl px-5 py-14 sm:px-8 sm:py-20">
-          <h1 class="text-4xl font-black tracking-tight sm:text-6xl">SportsTracker features</h1>
-          <p class="mt-5 max-w-2xl text-lg leading-8 text-[#52677f]">Plan a school carnival, run event day, and celebrate results. Explore the toolkit and see where each feature fits in the proposed school plans.</p>
+          <h1 class="text-4xl font-black tracking-tight sm:text-6xl">Features &amp; Pricing</h1>
+          <p class="mt-5 max-w-2xl text-lg leading-8 text-[#52677f]">Explore what SportsTracker offers and see how the proposed plans compare. Pricing is still being worked out.</p>
           <div class="mt-7 flex flex-wrap gap-3">
             <a href="#comparison" class="rounded-xl bg-blue-700 px-5 py-3 text-sm font-bold text-white hover:bg-blue-800">Compare all features</a>
-            <a href="#plans" class="rounded-xl border border-[#cbd9e9] bg-white px-5 py-3 text-sm font-bold text-blue-700 hover:bg-blue-50">Compare proposed plans</a>
 
           </div>
         </div>
