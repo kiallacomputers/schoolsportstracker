@@ -32,7 +32,13 @@ const preparing = ref(false)
 const online = ref(true)
 const sessionKey = 'sst-offline-score-session'
 const cacheLifetime = 12 * 60 * 60 * 1000
-const canDiscard = ref(false)
+const conflicts = ref<Record<string,string>>({})
+const synced = ref(0)
+const pendingKey = (result: Result) => result.p_submission ?? [result.p_event,result.p_kind,result.p_round,result.p_entry,result.p_attempt].join(':')
+const pendingName = (result: Result) => queue.value.find(item => sameTask(item,result))?.name ?? 'Saved entry'
+function pendingMark(result: Result) {
+ return result.p_kind === 'field' ? (result.p_value/1000).toFixed(3)+' m' : (result.p_value/1000).toFixed(2)+' seconds'
+}
 const fieldInputStarted = computed(() => Object.values(marks.value).some(value => Boolean(value)))
 
 function sameTask(item: Task, result: Result) {
@@ -48,7 +54,7 @@ function saveRoster() {
  }))
 }
 async function prepareOffline() {
- if (!online.value || preparing.value || !storageKey || !schoolId.value) return
+ if (!online.value || saving.value || preparing.value || !storageKey || !schoolId.value) return
  if (!('serviceWorker' in navigator)) {
   error.value = 'Offline reload is unavailable on this browser. Keep this page open while scoring.'
   return
@@ -184,11 +190,11 @@ function enqueue(results: Result[]) {
  void retry()
 }
 function submitTime() {
- if (busy.value || !task.value || !stopped.value) return
+ if (busy.value || saving.value || !task.value || !stopped.value) return
  enqueue([payload(task.value, elapsed.value)])
 }
 function submitAttempt() {
- if (busy.value || !fieldTasks.value.length) return
+ if (busy.value || saving.value || !fieldTasks.value.length) return
  const results = fieldTasks.value.map(item => payload(item, Math.round(Number(marks.value[item.entry]) * 1000)))
  if (results.some(result => !Number.isSafeInteger(result.p_value) || result.p_value < 1 || result.p_value > 86400000)) {
   error.value = 'Enter a valid distance for each competitor.'
@@ -200,35 +206,37 @@ async function retry() {
  if (!online.value || saving.value || !pending.value.length) return
  saving.value = true
  error.value = ''
- let conflict = false
- canDiscard.value = false
+ const snapshot = [...pending.value]
+ conflicts.value = {}
  try {
-  while (pending.value.length) {
-   const result = pending.value[0]!
+  const { data: { user } } = await db.auth.getUser()
+  if (!user || storageKey !== 'sst-scorer-pending:' + user.id) {
+   throw new Error('Reconnect with the same staff account to sync the marks saved on this device.')
+  }
+  for (const result of snapshot) {
    const { error: failure } = await db.rpc(result.p_submission ? 'scorer_submit_once' : 'scorer_save', result)
    if (failure) {
-    conflict = ['42501', '22023', 'P0001'].includes(failure.code)
-    throw failure
+    if (!['42501', '22023', 'P0001', '23505'].includes(failure.code)) throw failure
+    conflicts.value[pendingKey(result)] = failure.message || 'Check with the results official.'
+    continue
    }
    queue.value = queue.value.filter(item => !sameTask(item, result))
    saveRoster()
-   if (!persistPending(pending.value.slice(1))) return
+   if (!persistPending(pending.value.filter(item => pendingKey(item) !== pendingKey(result)))) return
+   synced.value++
   }
   if (!running.value && !stopped.value && !Object.keys(marks.value).length) await refreshQueue()
-  notice.value = 'Results saved.'
+  notice.value = pending.value.length ? '' : 'All queued results synced.'
  } catch (failure: any) {
-  canDiscard.value = conflict
-  error.value = conflict
-   ? 'A pending result needs review. ' + (failure.message || 'Check with the results official.')
-   : failure.message || 'Could not save. Retry when you have a connection.'
+  error.value = failure.message || 'Could not save. Retry when you have a connection.'
  } finally {
   saving.value = false
  }
 }
-function discardPending() {
- if (!window.confirm('Remove the first pending result after it has been reviewed?')) return
- if (!persistPending(pending.value.slice(1))) return
- canDiscard.value = false
+function discardPending(result: Result) {
+ if (saving.value || !window.confirm('Remove this device copy after the results official has reviewed it?')) return
+ if (!persistPending(pending.value.filter(item => pendingKey(item) !== pendingKey(result)))) return
+ delete conflicts.value[pendingKey(result)]
  if (pending.value.length) void retry()
  else void refreshQueue()
 }
@@ -305,16 +313,23 @@ onBeforeUnmount(() => { clearInterval(ticker); window.removeEventListener('onlin
    </label>
    <div class="flex flex-wrap items-center gap-3">
     <span class="text-sm font-semibold">{{ online ? (offlineReady ? 'Offline scoring ready' : 'Online') : 'Offline' }}</span>
-    <button v-if="online" type="button" class="min-h-11 underline disabled:opacity-50" :disabled="busy || running || stopped || fieldInputStarted" @click="prepareOffline">
+    <button v-if="online" type="button" class="min-h-11 underline disabled:opacity-50" :disabled="busy || saving || running || stopped || fieldInputStarted" @click="prepareOffline">
      {{ preparing ? 'Preparing?' : 'Prepare offline scoring' }}
     </button>
    </div>
    <p v-if="notice" role="status" class="rounded-xl bg-emerald-100 p-3 text-emerald-900">{{ notice }}</p>
    <p v-if="error" role="alert" class="rounded-xl bg-red-100 p-3 text-red-900">{{ error }}</p>
+   <p v-if="synced" class="text-sm text-green-700">{{ synced }} results synced in this session</p>
    <section v-if="pending.length" class="space-y-2 rounded-xl border border-amber-400 bg-amber-50 p-4">
     <p role="status">{{ saving ? 'Saving results…' : pending.length + ' pending on this device' }}</p>
     <button v-if="!saving && online" type="button" :class="primaryClass" @click="retry">Retry save</button>
-    <button v-if="!saving && canDiscard" type="button" class="ml-3 min-h-12 underline" @click="discardPending">Remove reviewed result</button>
+    <ul class="divide-y divide-amber-300 text-sm">
+     <li v-for="result in pending" :key="pendingKey(result)" class="py-2">
+      <strong>{{ pendingName(result) }}</strong> {{ result.p_round_label }} {{ pendingMark(result) }}
+      <p v-if="conflicts[pendingKey(result)]" class="text-red-800">Needs review. {{ conflicts[pendingKey(result)] }}</p>
+      <button v-if="!saving && conflicts[pendingKey(result)]" type="button" class="min-h-11 underline" @click="discardPending(result)">Remove reviewed device copy</button>
+     </li>
+    </ul>
    </section>
    <p v-if="loading" role="status">Loading the running order…</p>
    <p v-else-if="!task && !error" class="rounded-xl bg-white p-4">No results are waiting for entry today.</p>

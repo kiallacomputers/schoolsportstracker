@@ -181,6 +181,7 @@ const buttonClass='min-h-11 rounded-lg border border-[var(--border)] px-3 py-2 t
         </ul>
         <p v-else class="text-sm">No published performances match these settings.</p>
         <button type="button" :class="buttonClass" :disabled="!qualifying.some(row=>included[row.id]!==false)" @click="saveQualifiers">Export reviewed qualifiers</button>
+        <DistrictNominationTracker v-if="manage" :round="round" :shortlist="qualifying.filter(row => included[row.id] !== false)" :entry-name="entryName" />
       </template>
     </div>
 

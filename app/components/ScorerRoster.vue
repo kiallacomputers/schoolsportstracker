@@ -52,8 +52,11 @@ function changeEvent() {
  void load()
 }
 
-function open() {
+function open(target?: string) {
  eventId.value = props.events[0]?.id ?? ''
+ if (target && props.events.some(event => event.id === target)) {
+  eventId.value = target
+ }
  dialog.value?.showModal()
  changeEvent()
 }
@@ -90,10 +93,11 @@ function changeLane(lane: number, event: Event) {
  const user = (event.target as HTMLSelectElement).value
  void save(lane, user ? [user] : [])
 }
+defineExpose({ open })
 </script>
 
 <template>
- <button type="button" :disabled="!events.length" class="rounded-lg border border-[var(--border)] px-4 py-3 font-semibold disabled:opacity-50" @click="open">Assign scorers</button>
+ <button type="button" :disabled="!events.length" class="rounded-lg border border-[var(--border)] px-4 py-3 font-semibold disabled:opacity-50" @click="open()">Assign scorers</button>
  <dialog ref="dialog" aria-labelledby="scorer-roster-title" class="fixed inset-0 m-auto max-h-[90dvh] w-[min(92vw,38rem)] overflow-y-auto rounded-2xl bg-[var(--surface)] p-5 text-[var(--ink)] shadow-xl backdrop:bg-black/60" @cancel="saving && $event.preventDefault()">
   <div class="mb-4 flex items-center justify-between gap-3">
    <h2 id="scorer-roster-title" class="text-xl font-bold">Assign scorers</h2>

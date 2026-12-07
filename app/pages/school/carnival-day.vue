@@ -158,20 +158,20 @@ function openPass(row: RosterRow) {
   })
 }
 
-function family(mode: 'issue' | 'revoke') {
+function family(mode: 'issue' | 'revoke' | 'progress') {
   const row = selected.value
   if (!row) return
   return action(async () => {
     const id = eventId.value
-    const { data, error: failure } = await db.rpc('carnival_pass', {
-      p_event: id, p_student: row.id, p_family: mode,
-    })
+    const { data, error: failure } = await (mode === 'progress'
+      ? db.rpc('issue_family_progress_link', { p_event: id, p_student: row.id })
+      : db.rpc('carnival_pass', { p_event: id, p_student: row.id, p_family: mode }))
     if (failure) throw failure
     if (eventId.value !== id) return
     const pass = data as Pass
-    passLink.value = pass.family ? shareUrl('family=' + pass.family) : ''
+    passLink.value = pass.family ? shareUrl((mode === 'progress' ? 'family-progress=' : 'family=') + pass.family) : ''
     familyExpiry.value = pass.expires ? new Date(pass.expires).toLocaleString() : ''
-    notice.value = mode === 'issue' ? 'Family link created. Share it privately.' : 'Family link revoked.'
+    notice.value = mode === 'revoke' ? 'Family link revoked.' : 'Family link created. Share it privately.'
   })
 }
 
@@ -318,6 +318,7 @@ onBeforeUnmount(stopCamera)
         <a v-if="passImage" :href="passImage" download="sportstracker-bib.png" class="inline-block font-semibold underline">Download QR for printing</a>
         <div v-if="manage" class="flex flex-wrap gap-3">
           <button type="button" :disabled="busy || !board?.enabled" class="rounded-lg border border-[var(--border)] px-3 py-2 text-sm" @click="family('issue')">Create or replace family link</button>
+          <button type="button" :disabled="busy || !board?.enabled" class="rounded-lg border border-[var(--border)] px-3 py-2 text-sm" @click="family('progress')">Replace link and include season history</button>
           <button type="button" :disabled="busy" class="rounded-lg border border-[var(--border)] px-3 py-2 text-sm" @click="family('revoke')">Revoke family link</button>
         </div>
         <label v-if="passLink" class="block text-sm font-semibold">Private family link

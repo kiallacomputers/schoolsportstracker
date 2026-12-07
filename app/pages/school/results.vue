@@ -3,6 +3,8 @@ definePageMeta({layout:'workspace'})
 const route=useRoute()
 const db=useSupabaseClient()
 const {schoolId,schoolRole}=useSchool()
+const {has}=useSchoolPermissions()
+const canManageMeet=computed(()=>has('race_day.manage')||['platform_admin','school_admin'].includes(schoolRole.value))
 const competitions=ref<any[]>([]),events=ref<any[]>([]),rounds=ref<any[]>([]),results=ref<any[]>([]),entries=ref<any[]>([]),participants=ref<any[]>([]),students=ref<any[]>([]),houses=ref<any[]>([]),totals=ref<any[]>([])
 const competitionId=ref(''),eventId=ref(''),roundId=ref('')
 const busy=ref(false),error=ref('')
@@ -83,14 +85,18 @@ async function loadEvents(){
   await loadIndividual();if(eventId.value)await loadRounds()
  }catch(e:any){error.value=e.message||'Unable to load event results'}finally{busy.value=false}
 }
-async function loadRounds(){
+async function openNominationRound(event:string,round:string){
+ eventId.value=event
+ await loadRounds(round)
+}
+async function loadRounds(preferred?:string){
  roundId.value='';rounds.value=[];results.value=[];entries.value=[];participants.value=[];students.value=[]
  if(!eventId.value)return
  busy.value=true;error.value=''
  try{
   const [r,en]=await Promise.all([get('event_rounds','id,name,round_order','competition_event_id',eventId.value),get('event_entries','id,house_id,team_name,school_id','competition_event_id',eventId.value)])
   rounds.value=r.sort((a,b)=>a.round_order-b.round_order);entries.value=en.filter(x=>x.school_id===schoolId.value)
-  roundId.value=rounds.value[0]?.id||''
+  roundId.value=rounds.value.find(row=>row.id===preferred)?.id||rounds.value[0]?.id||''
   const ids=entries.value.map(x=>x.id)
   if(ids.length){
    const {data:p,error:pe}=await db.from('entry_participants').select('entry_id,student_id,leg_order').in('entry_id',ids)
@@ -129,15 +135,16 @@ watch([schoolId,()=>route.query.competition],loadCompetitions,{immediate:true})
  <UiPanel>
   <div class="grid gap-4 md:grid-cols-3">
    <label class="text-sm font-semibold">Competition<select v-model="competitionId" class="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3" @change="loadEvents"><option value="">Select competition</option><option v-for="c in competitions" :key="c.id" :value="c.id">{{c.name}} ({{c.status}})</option></select></label>
-   <label class="text-sm font-semibold">Event<select v-model="eventId" :disabled="!competitionId" class="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3" @change="loadRounds"><option value="">Select event</option><option v-for="e in events" :key="e.id" :value="e.id">{{eventName(e)}}</option></select></label>
+   <label class="text-sm font-semibold">Event<select v-model="eventId" :disabled="!competitionId" class="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3" @change="loadRounds()"><option value="">Select event</option><option v-for="e in events" :key="e.id" :value="e.id">{{eventName(e)}}</option></select></label>
    <label class="text-sm font-semibold">Round<select v-model="roundId" :disabled="!eventId" class="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3" @change="loadResults"><option value="">Select round</option><option v-for="r in rounds" :key="r.id" :value="r.id">{{r.name}}</option></select></label>
   </div>
  </UiPanel>
+ <DistrictNominationOverview v-if="competitionId && canManageMeet" :key="competitionId" :competition="competitionId" @select="openNominationRound" />
  <MeetResultTools v-if="roundId && selectedRound && selectedEvent" :key="roundId" :round="roundId"
   :round-name="selectedRound.name" :event="eventName(selectedEvent)" :measurement="selectedEvent.event_definitions?.measurement || ''"
   :stage="selectedCompetition?.status || ''" :sport="selectedCompetition?.sports?.name || ''" :team-event="Boolean(selectedEvent.is_team)"
   :results="results" :entries="entries" :entry-name="entryName" :house-name="houseName"
-  :manage="['school_admin','platform_admin'].includes(schoolRole)" @changed="refreshMeetResults" />
+  :manage="canManageMeet" @changed="refreshMeetResults" />
  <CompetitionRecordCertificates v-if="competitionId&&['school_admin','platform_admin'].includes(schoolRole)" :key="competitionId" :competition="competitionId"/>
  <div v-if="competitionId" class="grid gap-6 lg:grid-cols-2">
   <UiPanel>

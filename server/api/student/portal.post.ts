@@ -80,8 +80,9 @@ export default defineEventHandler(async (event) => {
   if (!data) throw createError({ statusCode: 401, statusMessage: 'Your student session has expired' })
   if (data.error) throw createError({ statusCode: 409, statusMessage: data.error })
   if (action === 'view') {
-    const records = await rpc<unknown[]>('student_portal_records', { p_session: digestSession(token) })
-    return { ...data, records }
+    const session = { p_session: digestSession(token) }
+    const [records, progress] = await Promise.all([rpc<unknown[]>('student_portal_records', session), rpc<unknown[]>('student_portal_progress', session)])
+    return { ...data, records, progress: progress ?? [] }
   }
   return data
 })

@@ -24,6 +24,10 @@ const db = useSupabaseClient()
 const board = ref<Board>()
 const announcements=ref<{id:string;kind:string;message:string;event:string|null}[]>([])
 const family = ref(false)
+const includeProgress = ref(false)
+const progressOpen = ref(false)
+const progress = ref<InstanceType<typeof StudentSeasonProgress>['$props']['records']>()
+import StudentSeasonProgress from '~/components/StudentSeasonProgress.vue'
 const loading = ref(true)
 const error = ref('')
 const updated = ref('')
@@ -37,13 +41,15 @@ async function refresh() {
   const version = ++requestVersion
   clearTimeout(timer)
   try {
-    const [{ data, error: failure }, announcementResponse] = await Promise.all([
+    const [{ data, error: failure }, announcementResponse, progressResponse] = await Promise.all([
       db.rpc(family.value ? 'carnival_family_view' : 'carnival_board', { p_code: code }),
       db.rpc('carnival_announcements', { p_code: code, p_family: family.value }),
+      includeProgress.value && progressOpen.value ? db.rpc('family_student_progress', { p_code: code }) : null,
     ])
     if (!active || version !== requestVersion) return
     if (failure) throw failure
     board.value = (data ?? undefined) as Board | undefined
+    progress.value = data && Array.isArray(progressResponse?.data) ? progressResponse.data : undefined
     announcements.value = data && !announcementResponse.error ? (announcementResponse.data ?? []) as typeof announcements.value : []
     error.value = data ? '' : 'This carnival link is unavailable or has expired.'
     updated.value = data ? new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''
@@ -62,8 +68,11 @@ function readLink() {
   ++requestVersion
   clearTimeout(timer)
   const fragment = window.location.hash.slice(1)
-  family.value = fragment.startsWith('family=')
-  const token = family.value ? fragment.slice(7) : fragment
+  includeProgress.value = fragment.startsWith('family-progress=')
+  family.value = includeProgress.value || fragment.startsWith('family=')
+  const token = family.value ? fragment.slice(fragment.indexOf('=') + 1) : fragment
+  progress.value = undefined
+  progressOpen.value = false
   code = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(token) ? token : ''
   board.value = undefined
   announcements.value=[]
@@ -112,6 +121,11 @@ function dateLabel(day: string | null) {
             </li>
           </ul>
         </section>
+        <details v-if="includeProgress" class="space-y-3 rounded-xl border border-slate-700 p-4" @toggle="progressOpen = ($event.target as HTMLDetailsElement).open; refresh()">
+          <summary class="cursor-pointer font-semibold">Season progress</summary>
+          <StudentSeasonProgress v-if="progress" :records="progress" />
+          <p v-else class="text-sm">Season progress is loading or unavailable for this link.</p>
+        </details>
         <section v-if="!family" aria-labelledby="house-heading">
           <h2 id="house-heading" class="mb-3 text-xl font-bold">House points</h2>
           <ol v-if="board.houses?.length" class="grid grid-cols-2 gap-3 lg:grid-cols-4">

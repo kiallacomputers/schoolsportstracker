@@ -4,8 +4,10 @@ useHead({ title: 'Student Login | School Sports Tracker' })
 type PortalEvent = { id: string; competition: string; name: string; date: string; group: string; division: string; registered: boolean; open: boolean; full: boolean }
 type Result = { id: string; competition: string; name: string; round: string; date: string | null; measurement: string; status: string; value: number | null; place: number | null }
 type HeldRecord = { id: string; name: string; group: string; division: string; scope: string; measurement: string; value: number; date: string | null; current: boolean; replacement: { holder: string; value: number; date: string | null; beaten: boolean } | null }
-type Portal = { profile: { name: string; school: string; yearLevel: string | null; house: string | null }; events: PortalEvent[]; results: Result[]; records: HeldRecord[] }
-const sections = ['My Profile', 'My Results', 'My Records', 'Event Registration'] as const
+import StudentSeasonProgress from '~/components/StudentSeasonProgress.vue'
+type Progress = InstanceType<typeof StudentSeasonProgress>['$props']['records']
+type Portal = { profile: { name: string; school: string; yearLevel: string | null; house: string | null }; events: PortalEvent[]; results: Result[]; records: HeldRecord[]; progress: Progress }
+const sections = ['My Profile', 'My Results', 'My Records', 'Season Progress', 'Event Registration'] as const
 const section = ref<typeof sections[number]>('My Profile')
 const portal = ref<Portal>()
 const email = ref('')
@@ -51,7 +53,8 @@ async function act(action: string, eventId?: string) {
       section.value = 'My Profile'
     } else if (eventId) {
       const records = portal.value?.records ?? []
-      portal.value = { ...await request<Omit<Portal, 'records'>>({ action, eventId }), records }
+      const progress = portal.value?.progress ?? []
+      portal.value = { ...await request<Omit<Portal, 'records' | 'progress'>>({ action, eventId }), records, progress }
       notice.value = action === 'register' ? 'Registration confirmed.' : 'Registration withdrawn.'
     }
   } catch (failure: any) {
@@ -124,6 +127,7 @@ onMounted(async () => {
             </ul>
           </section>
         </template>
+        <StudentSeasonProgress v-else-if="section === 'Season Progress'" :records="portal.progress" />
         <template v-else-if="section === 'My Results'">
           <p v-if="!portal.results.length" class="text-sm text-slate-600">You have no published results yet.</p>
           <ul v-else class="divide-y divide-slate-200">
