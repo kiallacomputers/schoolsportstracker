@@ -29,6 +29,7 @@ async function save(student:Partial<Student>&{student_number:string;given_name:s
 watch([schoolId,data.year],()=>{importOpen.value=false;void data.load()},{immediate:true})
 </script>
 <template><div class="space-y-6">
+<UiPageHeader title="Students" />
 <div class="flex flex-wrap items-stretch justify-end gap-3">
   <div class="flex flex-1 flex-wrap items-stretch justify-end gap-2">
     <div v-for="metric in [{label:'Total students',value:data.students.value.length},{label:'Active',value:active},{label:'Showing',value:filtered.length}]" :key="metric.label" class="flex min-w-[112px] flex-1 items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] px-4 py-2.5 sm:max-w-[180px]">

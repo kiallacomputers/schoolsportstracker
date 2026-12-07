@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const props=withDefaults(defineProps<{initialCompetitionId?:string}>(),{initialCompetitionId:''})
+const props=withDefaults(defineProps<{initialCompetitionId?:string; banner?:boolean}>(),{initialCompetitionId:''})
 const db=useSupabaseClient()
 const {schoolId}=useSchool()
 const {has}=useSchoolPermissions()
@@ -262,7 +262,8 @@ async function loadEntries(){
 watch(schoolId,loadCompetitions,{immediate:true})
 </script>
 <template><div class="space-y-5">
-<header><h1 class="text-3xl font-extrabold">Registrations</h1><p class="mt-2 text-[var(--muted)]">Stage 2 · Register students and teams before activating the competition.</p></header>
+<UiPageHeader v-if="banner" title="Registrations" description="Register students and teams before activating the competition." />
+<header v-else><h1 class="text-3xl font-extrabold">Registrations</h1><p class="mt-2 text-[var(--muted)]">Stage 2 · Register students and teams before activating the competition.</p></header>
 <p v-if="error" role="alert" class="rounded-lg border border-red-400 p-3 text-red-600">{{error}}</p><p v-if="notice" role="status" class="rounded-lg border border-green-400 p-3 text-green-700">{{notice}}</p>
 <UiPanel><div class="grid gap-3 md:grid-cols-2">
 <label class="text-sm font-semibold">Competition<select v-model="competitionId" class="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3" @change="loadEvents"><option value="">Choose competition</option><option v-for="c in competitions" :key="c.id" :value="c.id">{{c.name}} · {{c.status}}</option></select></label>

@@ -84,8 +84,9 @@ async function rollover() {
 </script>
 
 <template>
+<div class="space-y-6">
+  <UiPageHeader title="Year Rollover" />
   <UiPanel class="space-y-5">
-    <h1 class="text-2xl font-bold">Year Rollover</h1>
     <p v-if="!allowed">Year Rollover is available to School Administrators and Platform Admins.</p>
     <template v-else>
       <label class="block text-sm font-semibold">Source school year
@@ -114,4 +115,5 @@ async function rollover() {
       </template>
     </template>
   </UiPanel>
+</div>
 </template>

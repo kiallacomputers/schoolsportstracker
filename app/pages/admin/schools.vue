@@ -50,7 +50,7 @@ async function review(){const choice=reviewAction.value;if(!choice||!platformAdm
 watch(platformAdmin,()=>{void load()},{immediate:true})
 watch([tab,platformAdmin],([active,admin])=>{if(admin&&active==='email'&&!mail.value)void mailAction()},{immediate:true})
 </script>
-<template><div class="space-y-6"><div><h1 class="text-2xl font-bold">Schools</h1><p class="text-sm text-[var(--muted)]">Platform administration · Registered schools and onboarding requests</p></div><UiPanel v-if="!platformAdmin">Platform Administrator access is required.</UiPanel><template v-else><nav aria-label="Schools administration sections" class="school-tabs">
+<template><div class="space-y-6"><UiPageHeader title="Schools" description="Manage registered schools and onboarding requests." /><UiPanel v-if="!platformAdmin">Platform Administrator access is required.</UiPanel><template v-else><nav aria-label="Schools administration sections" class="school-tabs">
  <button v-for="t in tabs" :key="t.id" type="button" :aria-pressed="tab===t.id" @click="chooseTab(t.id)">
   {{t.label}}<span v-if="t.id==='requests'"> ({{requests.filter(r=>r.status==='pending').length}})</span>
  </button>

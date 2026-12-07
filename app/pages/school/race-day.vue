@@ -945,7 +945,9 @@ watch([schoolId,()=>route.query.competition],loadCompetitions,{immediate:true})
 </script>
 <template>
 <div class="space-y-6">
- <header><div class="flex flex-wrap items-center justify-between gap-3"><h1 class="text-3xl font-extrabold">Event Day</h1><div v-if="['school_admin','platform_admin'].includes(schoolRole)" class="flex flex-wrap gap-2"><ScorerRoster :key="competitionId" :school="schoolId" :events="events.map(e=>({id:e.id,label:eventLabel(e)}))"/><NuxtLink :to="{path:'/school/score-entry',query:{school:schoolId}}" class="rounded-lg bg-blue-700 px-4 py-3 font-semibold text-white">Score Entry</NuxtLink></div></div><p class="mt-2 text-[var(--muted)]">Enter results, publish placings and monitor house points.</p></header>
+ <UiPageHeader title="Event Day" description="Enter results, publish placings and monitor house points.">
+  <template #actions><div v-if="['school_admin','platform_admin'].includes(schoolRole)" class="flex flex-wrap gap-2"><ScorerRoster :key="competitionId" :school="schoolId" :events="events.map(e=>({id:e.id,label:eventLabel(e)}))"/><NuxtLink :to="{path:'/school/score-entry',query:{school:schoolId}}" class="rounded-lg bg-blue-700 px-4 py-3 font-semibold text-white">Score Entry</NuxtLink></div></template>
+ </UiPageHeader>
  <p v-if="error" role="alert" class="rounded-xl border border-red-300 bg-red-50 p-4 text-red-700">{{error}}</p>
  <p v-if="notice" role="status" class="rounded-xl border border-green-300 bg-green-50 p-4 text-green-800">{{notice}}</p>
  <UiPanel>
