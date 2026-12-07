@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const loading = ref(true)
+const loading = useState('sst-page-loading', () => true)
 const workspacePending = useState('sst-workspace-pending', () => false)
 const browserReady = ref(false)
 const nuxtApp = useNuxtApp()
