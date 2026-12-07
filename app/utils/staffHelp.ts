@@ -32,6 +32,13 @@ export const staffHelpByPath: Readonly<Partial<Record<string, StaffHelp>>> = {
       'Use Add house or the edit control if you have permission, then verify the name and colour before saving.',
     ],
   },
+  '/admin/schools': {
+    title: 'Platform Schools',
+    steps: [
+      'Open School Plans to assign a tier, mark complimentary access or set an expiry date for an active school.',
+      'Use All Schools to manage registered schools or School Requests to review onboarding requests.',
+    ],
+  },
   '/school/staff': {
     title: 'Staff',
     steps: [
