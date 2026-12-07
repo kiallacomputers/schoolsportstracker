@@ -64,7 +64,7 @@ async function loadCompetitions(){
  if(!schoolId.value)return
  busy.value=true
  try{
-  const [c,h]=await Promise.all([get('competitions','id,name,status,organiser_school_id,school_year,scoring_format,scoring_scheme','organiser_school_id',schoolId.value),get('school_houses','id,name,colour','school_id',schoolId.value)])
+  const [c,h]=await Promise.all([get('competitions','id,name,status,organiser_school_id,school_year,scoring_format,scoring_scheme,sports(name)','organiser_school_id',schoolId.value),get('school_houses','id,name,colour','school_id',schoolId.value)])
   competitions.value=c.sort((a,b)=>a.name.localeCompare(b.name));houses.value=h
   const requested=typeof route.query.competition==='string'?route.query.competition:''
   competitionId.value=requested?(c.find(x=>x.id===requested)?.id||''):(c.find(x=>x.status==='active')?.id||c[0]?.id||'')
@@ -77,7 +77,7 @@ async function loadEvents(){
  if(!competitionId.value)return
  busy.value=true;error.value=''
  try{
-  const [ev,t]=await Promise.all([get('competition_events','id,competition_id,event_definition_id,age_group,division,event_definitions(name,measurement)','competition_id',competitionId.value),get('competition_house_totals','competition_id,school_id,house_id,total_points,scored_results','competition_id',competitionId.value)])
+  const [ev,t]=await Promise.all([get('competition_events','id,competition_id,event_definition_id,age_group,division,is_team,event_definitions(name,measurement)','competition_id',competitionId.value),get('competition_house_totals','competition_id,school_id,house_id,total_points,scored_results','competition_id',competitionId.value)])
   events.value=ev.sort((a,b)=>eventName(a).localeCompare(eventName(b)));totals.value=t.filter(x=>x.school_id===schoolId.value)
   eventId.value=events.value[0]?.id||''
   await loadIndividual();if(eventId.value)await loadRounds()
@@ -109,6 +109,16 @@ async function loadResults(){
  try{results.value=await get('event_results','id,round_id,entry_id,status,performance_value,placing_position,points,published_at,record_badge','round_id',roundId.value)}
  catch(e:any){error.value=e.message||'Unable to load results'}finally{busy.value=false}
 }
+async function refreshMeetResults() {
+ const id=competitionId.value
+ await Promise.all([loadResults(),loadRecordBaselines(),loadIndividual()])
+ try {
+  const rows=await get('competition_house_totals','competition_id,school_id,house_id,total_points,scored_results','competition_id',id)
+  if(id===competitionId.value)totals.value=rows.filter(x=>x.school_id===schoolId.value)
+ } catch (failure:any) {
+  if(id===competitionId.value)error.value=failure.message||'Unable to refresh house points'
+ }
+}
 watch([schoolId,()=>route.query.competition],loadCompetitions,{immediate:true})
 </script>
 <template>
@@ -123,6 +133,11 @@ watch([schoolId,()=>route.query.competition],loadCompetitions,{immediate:true})
    <label class="text-sm font-semibold">Round<select v-model="roundId" :disabled="!eventId" class="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3" @change="loadResults"><option value="">Select round</option><option v-for="r in rounds" :key="r.id" :value="r.id">{{r.name}}</option></select></label>
   </div>
  </UiPanel>
+ <MeetResultTools v-if="roundId && selectedRound && selectedEvent" :key="roundId" :round="roundId"
+  :round-name="selectedRound.name" :event="eventName(selectedEvent)" :measurement="selectedEvent.event_definitions?.measurement || ''"
+  :stage="selectedCompetition?.status || ''" :sport="selectedCompetition?.sports?.name || ''" :team-event="Boolean(selectedEvent.is_team)"
+  :results="results" :entries="entries" :entry-name="entryName" :house-name="houseName"
+  :manage="['school_admin','platform_admin'].includes(schoolRole)" @changed="refreshMeetResults" />
  <CompetitionRecordCertificates v-if="competitionId&&['school_admin','platform_admin'].includes(schoolRole)" :key="competitionId" :competition="competitionId"/>
  <div v-if="competitionId" class="grid gap-6 lg:grid-cols-2">
   <UiPanel>

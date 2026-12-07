@@ -22,6 +22,7 @@ type Board = {
 
 const db = useSupabaseClient()
 const board = ref<Board>()
+const announcements=ref<{id:string;kind:string;message:string;event:string|null}[]>([])
 const family = ref(false)
 const loading = ref(true)
 const error = ref('')
@@ -36,10 +37,14 @@ async function refresh() {
   const version = ++requestVersion
   clearTimeout(timer)
   try {
-    const { data, error: failure } = await db.rpc(family.value ? 'carnival_family_view' : 'carnival_board', { p_code: code })
+    const [{ data, error: failure }, announcementResponse] = await Promise.all([
+      db.rpc(family.value ? 'carnival_family_view' : 'carnival_board', { p_code: code }),
+      db.rpc('carnival_announcements', { p_code: code, p_family: family.value }),
+    ])
     if (!active || version !== requestVersion) return
     if (failure) throw failure
     board.value = (data ?? undefined) as Board | undefined
+    announcements.value = data && !announcementResponse.error ? (announcementResponse.data ?? []) as typeof announcements.value : []
     error.value = data ? '' : 'This carnival link is unavailable or has expired.'
     updated.value = data ? new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''
   } catch {
@@ -61,6 +66,7 @@ function readLink() {
   const token = family.value ? fragment.slice(7) : fragment
   code = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(token) ? token : ''
   board.value = undefined
+  announcements.value=[]
   loading.value = Boolean(code)
   error.value = code ? '' : 'Use the carnival link provided by your school.'
   void refresh()
@@ -97,6 +103,15 @@ function dateLabel(day: string | null) {
       <p v-if="error" role="status" class="rounded-xl border border-amber-500/60 p-4 text-amber-200">{{ error }}</p>
       <p v-if="loading" role="status">Loading the carnival…</p>
       <template v-if="board">
+        <section v-if="announcements.length" aria-labelledby="announcements-heading">
+          <h2 id="announcements-heading" class="mb-3 text-xl font-bold">Announcements</h2>
+          <ul class="divide-y divide-slate-700 rounded-xl border border-slate-700">
+            <li v-for="item in announcements" :key="item.id" class="p-4">
+              <p class="text-sm font-semibold capitalize text-sky-200">{{ item.kind }}<template v-if="item.event"> ? {{ item.event }}</template></p>
+              <p class="mt-1 break-words">{{ item.message }}</p>
+            </li>
+          </ul>
+        </section>
         <section v-if="!family" aria-labelledby="house-heading">
           <h2 id="house-heading" class="mb-3 text-xl font-bold">House points</h2>
           <ol v-if="board.houses?.length" class="grid grid-cols-2 gap-3 lg:grid-cols-4">

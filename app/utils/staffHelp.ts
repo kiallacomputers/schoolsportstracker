@@ -87,6 +87,7 @@ export const staffHelpByPath: Readonly<Partial<Record<string, StaffHelp>>> = {
       'Choose your competition and event. For marshalling, choose Present, Called, Ready or Absent, then scan a bib or select the student from the roster.',
       'Open Passes beside a student to download their bib QR. The same bib works for their other events in this competition.',
       'If you manage the carnival, enable the Live scoreboard and share its link or open it on a projector.',
+      'Post delays, venue changes or marshalling calls in Carnival announcements. Choose Selected event only to limit its audience in family views.',
       'Use Create or replace family link in Passes to share a student?s schedule and results privately. Revoke it if it is sent to the wrong person.',
     ],
     note: 'A family link is valid for seven days. Hiding the scoreboard also hides family views.',
@@ -97,6 +98,9 @@ export const staffHelpByPath: Readonly<Partial<Record<string, StaffHelp>>> = {
       'Select a competition, event and round to see the published results.',
       'Check the placings and performances, then review the House leaderboard and Individual championships. Times use minutes, seconds and hundredths and distances and heights are shown in metres.',
       'If results are missing, check that the correct round was published on Event Day.',
+      'Open Meet operations to review district qualifiers and export the selected finalists.',
+      'If you manage results, use Timing CSV to preview and import draft times, or Corrections to preview a published change and record its reason.',
+      'Use Sport scoring to review High Jump countback, cross-country team totals and published team-event points.',
     ],
   },
   '/school/records': {

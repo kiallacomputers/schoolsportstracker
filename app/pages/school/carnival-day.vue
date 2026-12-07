@@ -267,6 +267,8 @@ onBeforeUnmount(stopCamera)
         <p v-if="board.enabled && selectedCompetition?.status === 'draft'" class="text-sm">The board becomes visible when Registrations opens.</p>
       </UiPanel>
 
+      <CarnivalAnnouncements v-if="manage && competition && board" :competition="competition" :event="eventId" :board-enabled="board.enabled" />
+
       <UiPanel v-if="eventId" class="space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <h2 class="font-bold">Event marshalling</h2>
