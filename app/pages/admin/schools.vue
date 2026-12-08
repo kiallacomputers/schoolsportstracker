@@ -49,6 +49,24 @@ async function save(){if(!platformAdmin.value||!selectedId.value||busy.value)ret
 async function review(){const choice=reviewAction.value;if(!choice||!platformAdmin.value||busy.value)return;const {request:r,approve}=choice;busy.value=true;error.value='';notice.value='';try{const {data:{session},error:sessionError}=await db.auth.getSession();if(sessionError||!session?.access_token)throw new Error('Your session has expired. Please sign in again before reviewing school requests.');const {data:{user},error:userError}=await db.auth.getUser();if(userError||!user)throw new Error('Your session is no longer valid. Please sign in again.');const {data:isAdmin,error:adminError}=await db.rpc('is_platform_admin');if(adminError)throw adminError;if(isAdmin!==true)throw new Error('Platform Administrator access is required.');const result=await db.rpc('review_school_request',{p_request_id:r.id,p_approve:approve,p_review_notes:reviewNotes.value.trim()||null});if(result.error)throw result.error;await load();await reloadSchools();reviewAction.value=null;notice.value=approve?'School approved. Send the initial administrator invitation.':'School request rejected'}catch(e:any){error.value=e.message||'Unable to review request'}finally{busy.value=false}}
 watch(platformAdmin,()=>{void load()},{immediate:true})
 watch([tab,platformAdmin],([active,admin])=>{if(admin&&active==='email'&&!mail.value)void mailAction()},{immediate:true})
+
+const adminEmail=ref(''), adminList=ref<{email:string;role:string}[]>([]), adminFound=ref<{email:string;role:string|null}|null>(null), adminBusy=ref(false), adminError=ref('')
+async function manageAdmins(action:string,email?:string){
+ if(!platformAdmin.value||!selectedId.value||adminBusy.value)return
+ const school=selectedId.value
+ adminBusy.value=true;adminError.value=''
+ if(action==='search')adminFound.value=null
+ try{
+ const r=await db.rpc('platform_manage_school_admins',{p_school:school,p_action:action,p_email:email||null})
+ if(r.error)throw r.error
+ if(selectedId.value!==school)return
+ if(action==='search')adminFound.value=r.data as any
+ else {adminList.value=(r.data||[]) as any;adminFound.value=null}
+ }catch(e:any){adminError.value=e.message||'Unable to manage administrators'}
+ finally{adminBusy.value=false}
+}
+watch(selectedId,()=>{adminList.value=[];adminFound.value=null;adminEmail.value='';adminError.value='';void manageAdmins('list')})
+watch(adminEmail,()=>{adminFound.value=null})
 </script>
 <template><div class="space-y-6"><UiPageHeader title="Schools" description="Manage registered schools and onboarding requests." /><UiPanel v-if="!platformAdmin">Platform Administrator access is required.</UiPanel><template v-else><nav aria-label="Schools administration sections" class="school-tabs">
  <button v-for="t in tabs" :key="t.id" type="button" :aria-pressed="tab===t.id" @click="chooseTab(t.id)">
@@ -83,6 +101,18 @@ watch([tab,platformAdmin],([active,admin])=>{if(admin&&active==='email'&&!mail.v
 <div class="rounded-xl bg-[var(--panel)] p-4"><p class="mb-2 text-xs text-[var(--muted)]">School code</p><input v-if="editing" v-model="code" maxlength="30" aria-label="School code" class="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3"/><strong v-else>{{selected.code||'Not set'}}</strong></div>
 <div class="rounded-xl bg-[var(--panel)] p-4"><p class="text-xs text-[var(--muted)]">Status</p><strong>{{selected.deactivated_at?'Inactive':'Active'}}</strong></div>
 <div class="rounded-xl bg-[var(--panel)] p-4"><h3 class="mb-2 font-semibold">School email domains</h3><p class="mb-3 text-xs text-[var(--muted)]">Verification and domain changes are managed separately.</p><div v-for="d in domains" :key="d.domain" class="border-b border-[var(--border)] py-2 text-sm">{{d.domain}} · {{d.is_verified?'Verified':'Unverified'}}{{d.is_primary?' · Primary':''}}</div><p v-if="!domains.length" class="text-sm text-[var(--muted)]">No domains configured.</p></div>
+</div>
+<div v-if="!editing" class="mt-4 rounded-xl bg-[var(--panel)] p-4 space-y-3">
+<h3 class="font-semibold">School Administrators</h3>
+<p v-if="adminError" role="alert" class="text-sm text-red-600">{{adminError}}</p>
+<p v-if="adminBusy" role="status" class="text-sm">Working…</p>
+<div v-for="a in adminList" :key="a.email" class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] py-2"><span class="break-all text-sm">{{a.email}}</span><button :disabled="adminBusy" class="text-sm text-red-600" @click="manageAdmins('remove',a.email)">Change to staff</button></div>
+<p v-if="!adminList.length&&!adminBusy" class="text-sm text-[var(--muted)]">No school administrators assigned.</p>
+<form class="flex flex-wrap gap-2" @submit.prevent="manageAdmins('search',adminEmail)">
+<input v-model="adminEmail" type="email" required placeholder="Registered email address" aria-label="Administrator email" class="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2"/>
+<button :disabled="adminBusy" class="rounded-lg border border-[var(--border)] px-3 py-2">Search</button></form>
+<div v-if="adminFound" class="flex flex-wrap items-center justify-between gap-2"><span class="text-sm break-all">{{adminFound.email}} · {{adminFound.role||'Verified registered account'}}</span><button :disabled="adminBusy||adminFound.role==='school_admin'||!!selected.deactivated_at" class="rounded-lg bg-blue-600 px-3 py-2 text-white disabled:opacity-40" @click="manageAdmins('assign',adminFound.email)">Assign School Admin</button></div>
+<button :disabled="adminBusy" class="text-sm text-blue-600" @click="manageAdmins('list')">Refresh administrators</button>
 </div>
 <div class="mt-5 flex justify-end gap-3"><button aria-label="Cancel" title="Cancel" class="rounded-xl border border-[var(--border)] px-5 py-3" @click="editing?resetEdit():modalOpen=false"><span class="text-[#991B1B]"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></span></button><button aria-label="Save" title="Save" v-if="editing" class="rounded-xl bg-blue-600 px-5 py-3 font-semibold text-white inline-flex items-center gap-2" :disabled="busy||name.trim().length<2" @click="confirmSave=true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg></button></div>
 </UiHoverScrollbar></section></div>
