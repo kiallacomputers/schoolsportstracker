@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { passwordProblem } from '../../shared/utils/passwordScreen'
 definePageMeta({ layout: false })
 useHead({ title: 'Reset password | School Sports Tracker' })
 const db = useSupabaseClient()
@@ -40,6 +39,8 @@ async function updatePassword() {
   saving.value = true
   try {
     const candidate = password.value
+    if (import.meta.server) return
+    const { passwordProblem } = await import('#shared/utils/passwordScreen')
     const problem = await passwordProblem(candidate)
     if (problem) { error.value = problem; return }
     if (candidate !== password.value || candidate !== confirmation.value) return
