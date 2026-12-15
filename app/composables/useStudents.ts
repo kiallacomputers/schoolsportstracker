@@ -23,7 +23,11 @@ export function useStudents(){
   const request=++loadRequest
   const id=schoolId.value
   const schoolYear=year.value
-  if(!id){students.value=[];enrolments.value=[];houses.value=[];loading.value=false;return}
+  students.value=[];enrolments.value=[];houses.value=[];error.value=''
+  if(!id){loading.value=false;return}
+  if(!Number.isInteger(schoolYear)||schoolYear<2000||schoolYear>2100){
+    loading.value=false;error.value='Choose a school year between 2000 and 2100';return
+  }
   loading.value=true;error.value=''
   try{
    const [s,e,h]=await Promise.all([
@@ -32,21 +36,25 @@ export function useStudents(){
     db.from('school_houses').select('id,name,colour').eq('school_id',id).order('name')
    ])
    if(h.error)throw h.error
-   if(request!==loadRequest)return
+   if(request!==loadRequest||id!==schoolId.value||schoolYear!==year.value)return
    students.value=s;enrolments.value=e;houses.value=(h.data||[]) as House[]
   }catch(e:any){if(request===loadRequest)error.value=e.message||'Unable to load students'}
   finally{if(request===loadRequest)loading.value=false}
  }
  async function save(form:Partial<Student>&{student_number:string;given_name:string;family_name:string},yearLevel:string,houseId:string){
- if(!schoolId.value)throw new Error('Select a school');saving.value=true
- try{const payload={school_id:schoolId.value,student_number:form.student_number.trim(),given_name:form.given_name.trim(),family_name:form.family_name.trim(),email:form.email?.trim()||null,date_of_birth:form.date_of_birth||null,gender:form.gender||null,sporting_division:form.sporting_division||null,is_active:form.is_active!==false}
+ const id=schoolId.value,schoolYear=year.value,request=loadRequest
+ if(!id||loading.value||saving.value||error.value)throw new Error('Reload the student directory before saving')
+ if(form.id&&!students.value.some(s=>s.id===form.id))throw new Error('Student is no longer in this directory')
+ saving.value=true
+ try{const payload={school_id:id,student_number:form.student_number.trim(),given_name:form.given_name.trim(),family_name:form.family_name.trim(),email:form.email?.trim()||null,date_of_birth:form.date_of_birth||null,gender:form.gender||null,sporting_division:form.sporting_division||null,is_active:form.is_active!==false}
  if(!payload.student_number||!payload.given_name||!payload.family_name)throw new Error('Student number and names are required')
- const result=form.id?await db.from('students').update(payload).eq('id',form.id).eq('school_id',schoolId.value).select('id').single():await db.from('students').insert(payload).select('id').single()
+ const originalEnrolment=form.id?enrolmentMap.value.get(form.id):undefined
+ const result=form.id?await db.from('students').update(payload).eq('id',form.id).eq('school_id',id).select('id').single():await db.from('students').insert(payload).select('id').single()
  if(result.error)throw result.error
- const studentId=result.data.id;const existing=enrolmentMap.value.get(studentId)
- const enrolmentResult=existing?await db.from('student_enrolments').update({year_level:yearLevel,house_id:houseId||null}).eq('id',existing.id).eq('school_id',schoolId.value):await db.from('student_enrolments').insert({school_id:schoolId.value,student_id:studentId,school_year:year.value,year_level:yearLevel,house_id:houseId||null})
+ const studentId=result.data.id;const existing=originalEnrolment
+ const enrolmentResult=existing?await db.from('student_enrolments').update({year_level:yearLevel,house_id:houseId||null}).eq('id',existing.id).eq('school_id',id):await db.from('student_enrolments').insert({school_id:id,student_id:studentId,school_year:schoolYear,year_level:yearLevel,house_id:houseId||null})
  if(enrolmentResult.error)throw enrolmentResult.error
- await load()
+ if(request===loadRequest)await load()
  return studentId
  }finally{saving.value=false}}
  return {students,enrolments,houses,year,loading,saving,error,enrolmentMap,houseMap,load,save}

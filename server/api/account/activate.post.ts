@@ -1,3 +1,4 @@
+import { passwordProblem } from '../../../shared/utils/passwordScreen'
 import { createError, readBody } from 'h3'
 
 // Uses service-role credentials ONLY on the server. Never expose this key to Nuxt public config.
@@ -28,6 +29,8 @@ export default defineEventHandler(async (event) => {
     if(!check.ok)throw createError({statusCode:503,statusMessage:'Unable to verify staff eligibility'})
     if((await check.json())!==true)throw createError({statusCode:403,statusMessage:'This email belongs to a student and cannot be registered as staff'})
   }
+  const problem = await passwordProblem(password)
+  if (problem) throw createError({ statusCode: 400, statusMessage: problem })
   // Admin createUser does not send Supabase confirmation or invitation emails.
   const created = await fetch(`${url}/auth/v1/admin/users`, {
     method: 'POST', headers,

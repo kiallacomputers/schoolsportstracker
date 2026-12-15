@@ -1,10 +1,10 @@
 type School = {id:string;name:string;logo_path:string|null}
-const schoolOptions = ref<School[]>([])
-const schoolId = ref('')
-const platformAdmin = ref(false)
-const membershipRoles = ref<Record<string,string>>({})
-const schoolRole = computed(()=>platformAdmin.value?'platform_admin':membershipRoles.value[schoolId.value]||'')
 export function useSchool() {
+const schoolOptions = useState<School[]>('sst-schools',()=>[])
+const schoolId = useState('sst-school-id',()=>'')
+const platformAdmin = useState('sst-platform-admin',()=>false)
+const membershipRoles = useState<Record<string,string>>('sst-roles',()=>({}))
+const schoolRole = computed(()=>platformAdmin.value?'platform_admin':membershipRoles.value[schoolId.value]||'')
   const db = useSupabaseClient()
   async function load() {
     const {data:{user},error} = await db.auth.getUser()
